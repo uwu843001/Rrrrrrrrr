@@ -73,8 +73,8 @@
   const PHASES = [
     { minDist: 250, name: '階段一・暖身直播', quote: '凌晨 02:20，鏡頭已經對準你了。' },
     { minDist: 200, name: '階段二・確定要拍嗎', quote: '師傅確定要拍嗎？確定要拍嗎？' },
-    { minDist: 150, name: '階段三・二刀流啞鈴', quote: '兩把光束同時來襲，左右閃避！' },
-    { minDist: 100, name: '階段四・惡名風暴', quote: '彈幕與光網全面暴走！' },
+    { minDist: 150, name: '階段三・啞鈴飛投', quote: '啞鈴與便當飛過來啦，閃開或直接打落！' },
+    { minDist: 100, name: '階段四・惡名風暴', quote: '彈幕與便當全面暴走！' },
     { minDist: 50,  name: '階段五・山羌暴走', quote: '全場 RRRRR 音量破表！' },
     { minDist: 0,   name: '終極階段・最後三槍', quote: '傳承精神的時刻到了！' },
   ];

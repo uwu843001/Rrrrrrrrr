@@ -67,22 +67,16 @@
       // 1. 走廊地板、牆壁、天花板、霓虹招牌
       this.drawCorridor(ctx, cam, zDist, t, state);
 
-      // 2. 地面光束預兆線（斬擊豆腐風紅色雷射追蹤）
-      this.drawFloorTelegraphs(ctx, cam, zDist, state);
-
-      // 3. 山羌館長 Boss（回傳各弱點精準螢幕座標供射擊判定）
+      // 2. 山羌館長 Boss（回傳各弱點精準螢幕座標供射擊判定）
       const bossBounds = this.drawBoss(ctx, cam, zDist, t, state);
 
-      // 4. 純開羌模式的彈出小山羌
+      // 3. 純開羌模式的彈出小山羌
       const miniHitboxes = this.drawMiniTargets(ctx, cam, t, state);
 
-      // 5. 飛行中的啞鈴／乳清罐／便當障礙物
+      // 4. 飛行中的啞鈴／乳清罐／便當障礙物
       this.drawProjectiles(ctx, cam, t, state);
 
-      // 6. 斬擊光束預兆與爆發斬光
-      this.drawBeams(ctx, cam, zDist, t, state);
-
-      // 7. 彈道與粒子特效（星星、泡泡、彩紙、彈殼）
+      // 5. 彈道與粒子特效（星星、泡泡、彩紙、彈殼）
       this.drawTracers(ctx, state);
       this.drawParticles(ctx, state);
 
@@ -611,7 +605,7 @@
         horn: { x: cx, y: baseY - s * 1.98, r: Math.max(26, s * 0.28), label: '山羌角 ×3' },
         arm:  { x: cx + s * 0.54, y: baseY - s * 1.0, r: Math.max(26, s * 0.26), label: '護臂 ×2' },
         knee: { x: cx + s * 0.2, y: baseY - s * 0.36, r: Math.max(26, s * 0.26), label: '護膝 ×2' },
-        mic:  { x: cx - s * 0.62, y: baseY - s * 0.85, r: Math.max(28, s * 0.28), label: '麥克風 打斷!' },
+        mic:  { x: cx - s * 0.62, y: baseY - s * 0.85, r: Math.max(28, s * 0.28), label: '麥克風 清場!' },
       };
 
       const activeSpot = weakMap[state.activeWeak] || weakMap.horn;

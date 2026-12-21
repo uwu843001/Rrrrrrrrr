@@ -627,12 +627,11 @@
         state.viewers += hitWeak ? 1800 + state.combo * 180 : 620 + state.combo * 90;
         state.peakViewers = Math.max(state.peakViewers, state.viewers);
 
-        // 打中麥克風弱點可中斷正在預兆的光束！
+        // 打中麥克風弱點可震落空中飛來的便當與啞鈴！
         let interrupted = false;
-        if (hitWeak && state.activeWeak === 'mic') {
-          const before = state.beams.length;
-          state.beams = state.beams.filter((b) => b.state === 'active');
-          interrupted = state.beams.length < before;
+        if (hitWeak && state.activeWeak === 'mic' && state.projectiles.length > 0) {
+          state.projectiles = [];
+          interrupted = true;
         }
 
         if (hitWeak) {
@@ -646,7 +645,7 @@
         flashHit(hitWeak ? 'crit' : 'normal');
 
         const sub = interrupted
-          ? '打斷施法！確定要拍嗎？！'
+          ? '震落全部便當啞鈴！確定要拍嗎？！'
           : hitWeak
             ? `${spot.label}・${pick(M.HIT_SUBTITLES)}`
             : state.combo % 3 === 0
@@ -690,172 +689,36 @@
   }
 
   // =====================================
-  // 攻擊編排（6 階段，越來越狂）
+  // 攻擊編排（已移除斬擊光束，改為純啞鈴／滷肉便當飛投）
   // =====================================
   function spawnAttackPattern() {
-    if (state.mode === 'arcade') {
-      // 純開羌模式只有輕量啞鈴／便當飛來，主打爽快連射
-      const lane = pick(LANES);
-      state.projectiles.push({
-        kind: Math.random() < 0.48 ? 'bento' : 'dumbbell',
-        x: lane,
-        y: -0.05 + (Math.random() - 0.5) * 0.25,
-        z: 3.1,
-        speed: 1.9 + Math.random() * 0.6,
-        seed: Math.random() * 6,
-      });
-      state.bossAttackPose = 0.35;
-      state.attackTimer = 1.65;
-      return;
-    }
+    state.beams = [];
+    const p = state.mode === 'arcade' ? 0 : state.phaseIndex;
+    state.bossAttackPose = 0.45;
 
-    const p = state.phaseIndex;
-    state.bossAttackPose = 0.52;
-    Audio.playTelegraph();
-
-    const roll = Math.random();
-    const teleScale = Math.max(0.58, 1.0 - p * 0.08);
-
-    // 偶爾預判玩家位置
-    const aimLane = Math.random() < 0.42 + p * 0.06
+    const aimLane = Math.random() < 0.45 + p * 0.05
       ? nearestLane(state.playerX)
       : pick(LANES);
 
-    if (p === 0) {
-      // 暖身：單條直線預兆光
-      state.beams.push({
-        kind: 'vertical',
-        laneX: aimLane,
-        state: 'telegraph',
-        telegraphDur: 1.25 * teleScale,
-        remaining: 1.25 * teleScale,
-        activeDur: 0.28,
-        hitPlayer: false,
+    const count = p >= 4 ? 2 : 1;
+    const used = new Set();
+    for (let i = 0; i < count; i++) {
+      let lane = i === 0 ? aimLane : pick(LANES.filter((l) => !used.has(l)));
+      if (!lane && lane !== 0) lane = pick(LANES);
+      used.add(lane);
+      state.projectiles.push({
+        kind: Math.random() < 0.45 ? 'bento' : 'dumbbell',
+        x: lane,
+        y: -0.06 + (Math.random() - 0.5) * 0.22,
+        z: 3.1 + i * 0.55,
+        speed: 1.9 + p * 0.22 + Math.random() * 0.4,
+        seed: Math.random() * 6,
       });
-      state.attackTimer = 2.15;
-    } else if (p === 1) {
-      if (roll < 0.65) {
-        state.beams.push({
-          kind: 'diagonal',
-          laneX: aimLane,
-          dir: Math.random() < 0.5 ? 1 : -1,
-          state: 'telegraph',
-          telegraphDur: 1.1 * teleScale,
-          remaining: 1.1 * teleScale,
-          activeDur: 0.26,
-          hitPlayer: false,
-        });
-      } else {
-        state.projectiles.push({
-          kind: Math.random() < 0.45 ? 'bento' : 'dumbbell',
-          x: aimLane,
-          y: -0.08,
-          z: 3.5,
-          speed: 2.1,
-          seed: Math.random() * 6,
-        });
-      }
-      state.attackTimer = 1.75;
-    } else if (p === 2) {
-      // 二刀流交叉
-      const otherLane = pick(LANES.filter((l) => l !== aimLane));
-      state.beams.push(
-        {
-          kind: 'vertical',
-          laneX: aimLane,
-          state: 'telegraph',
-          telegraphDur: 1.08 * teleScale,
-          remaining: 1.08 * teleScale,
-          activeDur: 0.26,
-          hitPlayer: false,
-        },
-        {
-          kind: 'diagonal',
-          laneX: otherLane,
-          dir: aimLane > otherLane ? 1 : -1,
-          state: 'telegraph',
-          telegraphDur: 1.25 * teleScale,
-          remaining: 1.25 * teleScale,
-          activeDur: 0.26,
-          hitPlayer: false,
-        }
-      );
-      state.attackTimer = 1.85;
-    } else if (p === 3) {
-      // 橫掃缺口光束（逼玩家站到綠色缺口！）
-      if (roll < 0.55) {
-        state.beams.push({
-          kind: 'sweep',
-          laneX: pick(LANES),
-          state: 'telegraph',
-          telegraphDur: 1.28 * teleScale,
-          remaining: 1.28 * teleScale,
-          activeDur: 0.3,
-          hitPlayer: false,
-        });
-      } else {
-        // 雙線 + 飛便當
-        const safe = pick(LANES);
-        LANES.filter((l) => l !== safe).forEach((lane) => {
-          state.beams.push({
-            kind: 'vertical',
-            laneX: lane,
-            state: 'telegraph',
-            telegraphDur: 1.0 * teleScale,
-            remaining: 1.0 * teleScale,
-            activeDur: 0.26,
-            hitPlayer: false,
-          });
-        });
-        state.projectiles.push({
-          kind: 'bento',
-          x: safe,
-          y: -0.02,
-          z: 3.3,
-          speed: 2.2,
-          seed: Math.random() * 6,
-        });
-      }
-      state.attackTimer = 1.6;
-    } else {
-      // 階段五／終極三槍：高速連閃 + 啞鈴風暴
-      const safe = pick(LANES);
-      if (roll < 0.45) {
-        state.beams.push({
-          kind: 'sweep',
-          laneX: safe,
-          state: 'telegraph',
-          telegraphDur: 1.02 * teleScale,
-          remaining: 1.02 * teleScale,
-          activeDur: 0.28,
-          hitPlayer: false,
-        });
-      } else {
-        LANES.filter((l) => l !== safe).forEach((lane, idx) => {
-          state.beams.push({
-            kind: idx === 0 ? 'vertical' : 'diagonal',
-            laneX: lane,
-            dir: lane < 0 ? 1 : -1,
-            state: 'telegraph',
-            telegraphDur: (0.95 + idx * 0.14) * teleScale,
-            remaining: (0.95 + idx * 0.14) * teleScale,
-            activeDur: 0.26,
-            hitPlayer: false,
-          });
-        });
-      }
-      if (Math.random() < 0.6) {
-        state.projectiles.push({
-          kind: Math.random() < 0.35 ? 'bento' : 'dumbbell',
-          x: pick(LANES),
-          y: -0.06,
-          z: 3.0,
-          speed: 2.65,
-          seed: Math.random() * 6,
-        });
-      }
-      state.attackTimer = p >= 5 ? 1.2 : 1.38;
     }
+
+    state.attackTimer = state.mode === 'arcade'
+      ? 1.75
+      : Math.max(0.95, 1.95 - p * 0.18);
   }
 
   function nearestLane(x) {
