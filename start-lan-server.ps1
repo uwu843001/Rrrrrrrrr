@@ -58,13 +58,15 @@ try {
       $ctx.Response.ContentType = if ($mime.ContainsKey($ext)) { $mime[$ext] } else { 'application/octet-stream' }
       $bytes = [System.IO.File]::ReadAllBytes($filePath)
       $ctx.Response.ContentLength64 = $bytes.Length
-      $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+      try {
+        $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+      } catch {}
     } else {
       $ctx.Response.StatusCode = 404
       $msg = [System.Text.Encoding]::UTF8.GetBytes('404 Not Found')
       $ctx.Response.OutputStream.Write($msg, 0, $msg.Length)
     }
-    $ctx.Response.Close()
+    try { $ctx.Response.Close() } catch {}
   }
 } finally {
   $listener.Stop()
