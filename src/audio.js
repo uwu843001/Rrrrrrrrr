@@ -15,6 +15,15 @@
       this.screamVoices = 0;
       this.zhVoice = null;
       this.masterGain = null;
+      this.realScreamUrls = [
+        'assets/rrr-1.m4a',
+        'assets/rrr-2.m4a',
+        'assets/rrr-3.m4a',
+        'assets/rrr-4.m4a',
+      ];
+      this.realScreamBuffers = [];
+      this.loadingScreams = false;
+      this.lastScreamIdx = -1;
       this.initVoiceSelection();
     }
 
@@ -66,6 +75,74 @@
         src.connect(ctx.destination);
         src.start(0);
       } catch {}
+      this.loadRealScreams();
+    }
+
+    // 預載真實原音 RRRRR 片段（支援零延遲重疊播放）
+    loadRealScreams() {
+      if (this.loadingScreams || this.realScreamBuffers.length > 0) return;
+      const ctx = this.ctx;
+      if (!ctx || typeof fetch !== 'function') return;
+      this.loadingScreams = true;
+      Promise.all(
+        this.realScreamUrls.map((url) =>
+          fetch(url)
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
+            .then((buf) => (buf ? ctx.decodeAudioData(buf.slice(0)) : null))
+            .catch(() => null)
+        )
+      )
+        .then((decoded) => {
+          this.realScreamBuffers = decoded.filter(Boolean);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.loadingScreams = false;
+        });
+    }
+
+    playRealScreamClip(options = {}) {
+      const ctx = this.ensureContext();
+      if (!ctx) return false;
+      const isCrit = !!options.crit;
+      const isPlayer = !!options.player;
+      const total = this.realScreamBuffers.length;
+
+      if (total > 0) {
+        if (this.screamVoices >= 3) return true;
+        this.screamVoices++;
+        let idx = Math.floor(Math.random() * total);
+        if (total > 1 && idx === this.lastScreamIdx) idx = (idx + 1) % total;
+        this.lastScreamIdx = idx;
+
+        const src = ctx.createBufferSource();
+        src.buffer = this.realScreamBuffers[idx];
+        // 輕微音高變化讓連發更魔性
+        const rate = isCrit ? 1.08 + Math.random() * 0.08 : isPlayer ? 0.94 : 0.96 + Math.random() * 0.14;
+        src.playbackRate.value = rate;
+
+        const g = ctx.createGain();
+        g.gain.value = isCrit ? 1.25 : isPlayer ? 1.15 : 1.0;
+
+        src.connect(g).connect(this.masterGain);
+        src.onended = () => {
+          this.screamVoices = Math.max(0, this.screamVoices - 1);
+        };
+        src.start(0);
+        return true;
+      }
+
+      // file:// 或解碼尚未完成時的原生 Audio 元素備援
+      if (this.realScreamUrls.length > 0 && !this.loadingScreams) {
+        try {
+          const url = this.realScreamUrls[Math.floor(Math.random() * this.realScreamUrls.length)];
+          const el = new window.Audio(url);
+          el.volume = 1.0;
+          el.play().catch(() => {});
+          return true;
+        } catch {}
+      }
+      return false;
     }
 
     playTestChirp() {
@@ -177,10 +254,11 @@
       noise.start(now);
     }
 
-    // 魔性山羌「RRRRRRR——!!」合成尖叫
+    // 被打到的 RRRRRR 音效：優先播放真實原音片段，載入前退回合聲備援
     playScream(options = {}) {
       const ctx = this.ensureContext();
       if (!ctx) return;
+      if (this.playRealScreamClip(options)) return;
       if (this.screamVoices >= 4) return;
       this.screamVoices++;
 
