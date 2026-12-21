@@ -944,10 +944,16 @@ html, body {
   position: absolute;
   left: 24px;
   right: 24px;
-  bottom: 72px;
+  bottom: 116px;
   z-index: 5;
   text-align: center;
   pointer-events: none;
+}
+
+@media (min-width: 1440px) {
+  .cg-subtitle-box {
+    bottom: 76px;
+  }
 }
 
 .cg-subtitle-text {
