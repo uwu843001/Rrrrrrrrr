@@ -1,0 +1,1596 @@
+/**
+ * 開館長山羌 — 核心遊戲邏輯、攻擊編排、排行榜與分享／QR Code 管理
+ */
+(function () {
+  'use strict';
+
+  const M = window.MEME_DATA;
+  const Audio = window.MemeAudio;
+  const QR = window.SimpleQR;
+
+  const $ = (id) => document.getElementById(id);
+
+  // DOM 節點
+  const app = $('app');
+  const canvas = $('gameCanvas');
+  const renderer = new window.CorridorRenderer(canvas);
+
+  const crackOverlay = $('crackOverlay');
+  const hitVignette = $('hitVignette');
+  const flashOverlay = $('flashOverlay');
+  const danmakuLayer = $('danmakuLayer');
+  const screamLayer = $('screamLayer');
+  const hitReactionPopup = $('hitReactionPopup');
+  const hitReactionTag = $('hitReactionTag');
+  const slashTransition = $('slashTransition');
+  let hitReactionTimer = null;
+
+  let lastPopupSide = 0;
+
+  function showHitReactionGif(isCrit = false, label = '') {
+    hitReactionPopup.classList.remove('hidden', 'active', 'crit');
+    if (isCrit) hitReactionPopup.classList.add('crit');
+    // 限定只在左右兩側彈出（交替左右，絕不遮擋中央瞄準區與館長）
+    lastPopupSide = lastPopupSide === 0 ? 1 : 0;
+    const isNarrow = window.innerWidth <= 760;
+    const leftPct = lastPopupSide === 0
+      ? (isNarrow ? 22 : 16)
+      : (isNarrow ? 78 : 84);
+    const topPct = 38 + Math.random() * 14;
+    hitReactionPopup.style.left = `${leftPct}%`;
+    hitReactionPopup.style.top = `${topPct}%`;
+    hitReactionTag.textContent = label || pick(M.SCREAM_VARIANTS);
+    void hitReactionPopup.offsetWidth;
+    hitReactionPopup.classList.add('active');
+    clearTimeout(hitReactionTimer);
+    hitReactionTimer = setTimeout(() => {
+      hitReactionPopup.classList.add('hidden');
+      hitReactionPopup.classList.remove('active', 'crit');
+    }, 930);
+  }
+
+  const titleUI = $('titleUI');
+  const hudUI = $('hudUI');
+  const resultUI = $('resultUI');
+  const pauseModal = $('pauseModal');
+  const shareModal = $('shareModal');
+  const rankModal = $('rankModal');
+  const memeModal = $('memeModal');
+  const controlsModal = $('controlsModal');
+  const toastEl = $('toast');
+
+  const hudPercent = $('hudPercent');
+  const hudPhase = $('hudPhase');
+  const hudDistance = $('hudDistance');
+  const hudDistanceWrap = $('hudDistanceWrap');
+  const hudHits = $('hudHits');
+  const hudCombo = $('hudCombo');
+  const hudViewers = $('hudViewers');
+  const hudLiveTime = $('hudLiveTime');
+  const hudRulerFill = $('hudRulerFill');
+  const hudRulerMarker = $('hudRulerMarker');
+  const hudHint = $('hudHint');
+  const crosshair = $('crosshair');
+
+  const STORAGE_KEY = 'guan_muntjac_leaderboard_v1';
+  const NAME_KEY = 'guan_muntjac_player_name_v1';
+
+  const WEAK_POINTS = ['horn', 'arm', 'knee', 'mic'];
+  const LANES = [-0.95, 0, 0.95];
+
+  // 遊戲狀態
+  const state = {
+    screen: 'title', // title | playing | paused | result
+    mode: 'corridor', // corridor | arcade
+    time: 0,
+    runTime: 0,
+    scrollOffset: 0,
+
+    distance: 300,
+    arcadeLeft: 60,
+    hp: 100,
+    hits: 0,
+    crits: 0,
+    combo: 0,
+    maxCombo: 0,
+    comboTimer: 0,
+    viewers: 1200,
+    peakViewers: 1200,
+    phaseIndex: 0,
+
+    playerX: 0,
+    playerVx: 0,
+    aimX: window.innerWidth * 0.5,
+    aimY: window.innerHeight * 0.44,
+
+    bossX: 0,
+    bossTargetX: 0,
+    bossHitTimer: 0,
+    bossAttackPose: 0,
+    bossScream: 0,
+    activeWeak: 'horn',
+    weakTimer: 4.5,
+
+    gunRecoil: 0,
+    fireCooldown: 0,
+    hitstop: 0,
+    shakeMag: 0,
+    shakeX: 0,
+    shakeY: 0,
+    invuln: 0,
+    crackLevel: 0,
+
+    beams: [],
+    projectiles: [],
+    miniTargets: [],
+    tracers: [],
+    particles: [],
+
+    attackTimer: 1.8,
+    miniTimer: 0.9,
+    danmakuTimer: 1.1,
+    hintHidden: false,
+
+    playing: false,
+    showViewmodel: false,
+    lowHp: false,
+
+    lastRenderMeta: { bossBounds: null, miniHitboxes: [] },
+    lastResult: null,
+  };
+
+  // 輸入狀態
+  const keys = { left: false, right: false };
+  let toastTimer = null;
+  let currentRankMode = 'corridor';
+  let scoreSavedForRun = false;
+
+  // 戰敗CG 播放狀態與字幕腳本（含語音）
+  const DEFEAT_CG_YOUTUBE_ID = 'YbB35vjUDeo';
+  const DEFEAT_CG_SCRIPT = [
+    { at: 0,     text: '師傅……確定要拍嗎？確定要拍嗎？', speak: '師傅，確定要拍嗎？確定要拍嗎？' },
+    { at: 2600,  text: '我中了兩槍……（實際三槍）', speak: '我中了兩槍' },
+    { at: 4800,  text: '如果我這一次不幸關播的話……', speak: '如果我這一次不幸關播的話' },
+    { at: 7400,  text: '請大家一定要傳承我的精神！', speak: '請大家一定要傳承我的精神' },
+    { at: 10200, text: '請大家照顧我的老婆跟小孩，拜託大家！', speak: '請大家照顧我的老婆跟小孩，拜託大家' },
+    { at: 13600, text: '還有我的媽媽，拜託大家！', speak: '還有我的媽媽，拜託大家' },
+    { at: 16200, text: 'RRRRRRRRRRRRRRR————！', scream: true },
+  ];
+  const DEFEAT_CG_DURATION = 19000;
+  let cgVoiceOn = true;
+  let cgTimers = [];
+  let cgProgressTimer = null;
+  let cgShowingYoutube = false;
+  let cgCustomAudioUrl = null;
+
+  function stopDefeatCg() {
+    cgTimers.forEach((id) => clearTimeout(id));
+    cgTimers = [];
+    if (cgProgressTimer) {
+      clearInterval(cgProgressTimer);
+      cgProgressTimer = null;
+    }
+    Audio.stopDefeatCgBgm();
+    const customAudio = $('cgCustomAudio');
+    if (customAudio) {
+      customAudio.pause();
+      customAudio.currentTime = 0;
+    }
+    $('cgYoutubeFrame').src = '';
+    $('cgVideoWrap').classList.add('hidden');
+    $('cgImageWrap').classList.remove('hidden');
+    $('cgYoutubeBtn').textContent = '▶ 播放原梗影片';
+    cgShowingYoutube = false;
+  }
+
+  function startDefeatCgCutscene(playAudio = true) {
+    stopDefeatCg();
+    const cgImg = $('cgImage');
+    const subBox = $('cgSubtitleBox');
+    const subText = $('cgSubtitleText');
+    const topBadge = $('cgTopBadge');
+    const progressFill = $('cgProgressFill');
+
+    cgImg.classList.remove('cg-playing', 'cg-defeat-still');
+    void cgImg.offsetWidth;
+    cgImg.classList.add('cg-playing');
+    topBadge.classList.remove('hidden');
+    subBox.classList.remove('hidden');
+    $('resultBadgeCaption').classList.add('hidden');
+    progressFill.style.width = '0%';
+
+    if (playAudio) {
+      const customAudio = $('cgCustomAudio');
+      if (cgCustomAudioUrl && customAudio) {
+        customAudio.play().catch(() => {});
+      } else {
+        Audio.playDefeatCgBgm();
+      }
+    }
+
+    const startTs = performance.now();
+    cgProgressTimer = setInterval(() => {
+      const pct = Math.min(100, ((performance.now() - startTs) / DEFEAT_CG_DURATION) * 100);
+      progressFill.style.width = `${pct.toFixed(1)}%`;
+      if (pct >= 100) {
+        clearInterval(cgProgressTimer);
+        cgProgressTimer = null;
+      }
+    }, 100);
+
+    DEFEAT_CG_SCRIPT.forEach((line) => {
+      const id = setTimeout(() => {
+        subText.textContent = line.text;
+        subText.classList.toggle('scream', !!line.scream);
+        if (!playAudio || cgCustomAudioUrl) return;
+        if (line.scream) {
+          Audio.playScream({ crit: true, combo: 12 });
+        } else {
+          Audio.speakCutsceneLine(line.speak || line.text, cgVoiceOn);
+        }
+      }, line.at);
+      cgTimers.push(id);
+    });
+  }
+
+  function showDefeatStill() {
+    stopDefeatCg();
+    const cgImg = $('cgImage');
+    cgImg.classList.remove('cg-playing');
+    cgImg.classList.add('cg-defeat-still');
+    $('cgTopBadge').classList.add('hidden');
+    $('cgSubtitleBox').classList.add('hidden');
+    $('resultBadgeCaption').classList.remove('hidden');
+  }
+
+  function toggleYoutubeEmbed() {
+    if (cgShowingYoutube) {
+      $('cgYoutubeFrame').src = '';
+      $('cgVideoWrap').classList.add('hidden');
+      $('cgImageWrap').classList.remove('hidden');
+      $('cgYoutubeBtn').textContent = '▶ 播放原梗影片';
+      cgShowingYoutube = false;
+      return;
+    }
+    stopDefeatCg();
+    $('cgImageWrap').classList.add('hidden');
+    $('cgVideoWrap').classList.remove('hidden');
+    $('cgYoutubeFrame').src = `https://www.youtube.com/embed/${DEFEAT_CG_YOUTUBE_ID}?autoplay=1&rel=0`;
+    $('cgYoutubeBtn').textContent = '← 回到戰敗CG';
+    cgShowingYoutube = true;
+  }
+
+  // =====================================
+  // 工具函式
+  // =====================================
+  function showToast(msg, ms = 2200) {
+    toastEl.textContent = msg;
+    toastEl.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), ms);
+  }
+
+  function pick(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  function setScreen(name) {
+    state.screen = name;
+    app.className = `state-${name}`;
+    titleUI.classList.toggle('hidden', name !== 'title');
+    hudUI.classList.toggle('hidden', name !== 'playing' && name !== 'paused');
+    resultUI.classList.toggle('hidden', name !== 'result');
+    pauseModal.classList.toggle('hidden', name !== 'paused');
+    state.playing = name === 'playing';
+    state.showViewmodel = name === 'playing' || name === 'paused';
+
+    if (name !== 'result') {
+      stopDefeatCg();
+    }
+  }
+
+  // 生成 SVG 碎裂手機鏡頭線條
+  function updateCracks(level) {
+    if (level <= 0) {
+      crackOverlay.style.opacity = '0';
+      crackOverlay.innerHTML = '';
+      return;
+    }
+    const paths = [
+      'M 80 60 L 180 140 L 260 118 M 180 140 L 155 245 M 180 140 L 285 210',
+      'M 930 85 L 810 175 L 710 160 M 810 175 L 860 290 M 810 175 L 745 255',
+      'M 120 540 L 245 430 L 340 470 M 245 430 L 210 345 M 245 430 L 350 390',
+      'M 890 520 L 760 420 L 660 445 M 760 420 L 820 330 M 760 420 L 690 340',
+      'M 500 0 L 470 110 L 535 190 M 470 110 L 400 175 M 535 190 L 590 250',
+    ];
+    let svg = '';
+    for (let i = 0; i < Math.min(level, paths.length); i++) {
+      svg += `<path d="${paths[i]}" stroke="rgba(255,245,235,0.58)" stroke-width="${1.2 + i * 0.2}" fill="none" stroke-linecap="round"/>`;
+    }
+    crackOverlay.innerHTML = svg;
+    crackOverlay.style.opacity = String(Math.min(0.88, 0.28 + level * 0.14));
+  }
+
+  // 彈幕（7 條固定軌道避免互相重疊）
+  const DANMAKU_TRACKS = [16, 25, 34, 43, 52, 61, 70];
+  const trackBusyUntil = new Array(DANMAKU_TRACKS.length).fill(0);
+
+  function spawnDanmaku(customText, tone = '') {
+    if (danmakuLayer.childElementCount > 10) return;
+    const now = performance.now();
+    // 優先挑選已空出的軌道
+    const freeIdx = [];
+    for (let i = 0; i < DANMAKU_TRACKS.length; i++) {
+      if (trackBusyUntil[i] <= now) freeIdx.push(i);
+    }
+    const laneIdx = freeIdx.length ? pick(freeIdx) : Math.floor(Math.random() * DANMAKU_TRACKS.length);
+    const dur = 5.6 + Math.random() * 2.4;
+    trackBusyUntil[laneIdx] = now + dur * 460;
+
+    const item = customText ? { text: customText, tone } : pick(M.DANMAKU_LINES);
+    const el = document.createElement('div');
+    el.className = `danmaku-item ${item.tone || ''}`;
+    el.textContent = item.text;
+    el.style.top = `${DANMAKU_TRACKS[laneIdx]}%`;
+    el.style.animationDuration = `${dur}s`;
+    danmakuLayer.appendChild(el);
+    setTimeout(() => el.remove(), dur * 1000 + 200);
+  }
+
+  // RRRRR 大字爆炸
+  function spawnScreamPop(x, y, options = {}) {
+    const el = document.createElement('div');
+    const kind = options.player ? 'player-hit' : options.crit ? 'crit' : 'normal';
+    el.className = `scream-pop ${kind}`;
+    el.style.left = `${Math.max(90, Math.min(window.innerWidth - 90, x))}px`;
+    el.style.top = `${Math.max(90, Math.min(window.innerHeight - 120, y))}px`;
+    el.style.setProperty('--rot', `${(Math.random() - 0.5) * 14}deg`);
+
+    const main = options.mainText || pick(M.SCREAM_VARIANTS);
+    const sub = options.subText || '';
+    el.innerHTML = `${main}${sub ? `<span class="scream-sub">${sub}</span>` : ''}`;
+    screamLayer.appendChild(el);
+    setTimeout(() => el.remove(), 980);
+  }
+
+  function spawnParticles(x, y, count, options = {}) {
+    const colors = options.colors || ['#ffe066', '#ffffff', '#ff8c61', '#9bf0ff'];
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (options.speed || 260) * (0.35 + Math.random() * 0.9);
+      const maxLife = 0.35 + Math.random() * 0.45;
+      state.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - (options.lift || 60),
+        size: (options.size || 7) * (0.6 + Math.random() * 0.9),
+        color: pick(colors),
+        shape: options.shape || (Math.random() < 0.35 ? 'star' : Math.random() < 0.65 ? 'bubble' : 'rect'),
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 8,
+        life: maxLife,
+        maxLife,
+      });
+    }
+  }
+
+  function flashHit(kind) {
+    if (kind === 'player') {
+      hitVignette.style.opacity = '0.95';
+      setTimeout(() => { hitVignette.style.opacity = '0'; }, 240);
+    } else {
+      flashOverlay.style.opacity = kind === 'crit' ? '0.22' : '0.11';
+      setTimeout(() => { flashOverlay.style.opacity = '0'; }, 65);
+    }
+  }
+
+  // =====================================
+  // 開始／結束／重置
+  // =====================================
+  function resetRun() {
+    state.runTime = 0;
+    state.distance = 300;
+    state.arcadeLeft = 60;
+    state.hp = 100;
+    state.hits = 0;
+    state.crits = 0;
+    state.combo = 0;
+    state.maxCombo = 0;
+    state.comboTimer = 0;
+    state.viewers = 1240;
+    state.peakViewers = 1240;
+    state.phaseIndex = 0;
+
+    state.playerX = 0;
+    state.playerVx = 0;
+    state.bossX = 0;
+    state.bossTargetX = 0;
+    state.bossHitTimer = 0;
+    state.bossAttackPose = 0;
+    state.bossScream = 0;
+    state.activeWeak = 'horn';
+    state.weakTimer = 4.2;
+
+    state.gunRecoil = 0;
+    state.fireCooldown = 0;
+    state.hitstop = 0;
+    state.shakeMag = 0;
+    state.invuln = 0;
+    state.crackLevel = 0;
+    state.lowHp = false;
+
+    state.beams = [];
+    state.projectiles = [];
+    state.miniTargets = [];
+    state.tracers = [];
+    state.particles = [];
+
+    state.attackTimer = 1.6;
+    state.miniTimer = 0.7;
+    state.danmakuTimer = 0.6;
+    state.hintHidden = false;
+    scoreSavedForRun = false;
+
+    danmakuLayer.innerHTML = '';
+    screamLayer.innerHTML = '';
+    updateCracks(0);
+    hudHint.style.opacity = '1';
+    updateHUD();
+  }
+
+  function startGame() {
+    Audio.unlock();
+    Audio.playStartSlash();
+
+    slashTransition.classList.remove('active');
+    void slashTransition.offsetWidth;
+    slashTransition.classList.add('active');
+
+    resetRun();
+    setScreen('playing');
+    spawnDanmaku('師傅！確定要拍嗎？！', 'gold');
+    spawnDanmaku('開播啦！！凌晨 02:20 林口現場', 'cyan');
+    Audio.speakMeme('師傅，確定要拍嗎？', true);
+  }
+
+  function finishGame(survived) {
+    const stats = {
+      mode: state.mode,
+      survived,
+      percent: Number(Math.max(0, state.hp).toFixed(1)),
+      hits: state.hits,
+      crits: state.crits,
+      maxCombo: state.maxCombo,
+      peakViewers: Math.round(state.peakViewers),
+      distanceLeft: Math.round(state.distance),
+    };
+    stats.rank = M.computeRank(stats);
+    state.lastResult = stats;
+
+    setScreen('result');
+    updateCracks(0);
+
+    if (survived) {
+      Audio.playVictory();
+      $('resultTitle').textContent = state.mode === 'arcade' ? '狂開結束' : '傳承成功';
+      $('resultKicker').textContent = state.mode === 'arcade'
+        ? '純開羌 60 秒結算・已解鎖館長戰敗CG'
+        : '成功撐完 300 cm・已解鎖館長戰敗CG';
+      $('resultQuote').textContent = '「請大家照顧我的老婆跟小孩，拜託大家！還有我的媽媽……RRRRRRR——！」';
+      $('resultBadgeCaption').textContent = `稱號【${stats.rank}】・館長倒地戰敗CG`;
+      startDefeatCgCutscene(true);
+    } else {
+      Audio.playDefeat();
+      $('resultTitle').textContent = '館長倒地';
+      $('resultKicker').textContent = `於剩餘 ${stats.distanceLeft} cm 處手機摔裂`;
+      $('resultQuote').textContent = '「師傅……確定要拍嗎？如果我這一次不幸關播的話……照顧我的老婆跟小孩……」';
+      $('resultBadgeCaption').textContent = '電量低於 10%・觸發館長倒地結局（可點下方重播戰敗CG或影片）';
+      showDefeatStill();
+    }
+
+    $('resMainLabel').textContent = state.mode === 'arcade' ? '鏡頭完整度' : '剩餘完整度';
+    $('resPercent').textContent = stats.percent.toFixed(1);
+    $('resHits').textContent = String(stats.hits);
+    $('resCrits').textContent = String(stats.crits);
+    $('resMaxCombo').textContent = String(stats.maxCombo);
+    $('resViewers').textContent = M.formatViewers(stats.peakViewers);
+    $('resRank').textContent = stats.rank;
+
+    const savedName = localStorage.getItem(NAME_KEY) || '';
+    $('playerNameInput').value = savedName;
+  }
+
+  // =====================================
+  // 射擊與判定
+  // =====================================
+  function fireAt(screenX, screenY) {
+    if (!state.playing || state.fireCooldown > 0) return;
+    Audio.unlock();
+
+    if (!state.hintHidden) {
+      state.hintHidden = true;
+      hudHint.style.opacity = '0';
+    }
+
+    state.fireCooldown = 0.13;
+    state.gunRecoil = 1.0;
+    state.shakeMag = Math.max(state.shakeMag, 6);
+    Audio.playShot();
+
+    // 準星後座力
+    crosshair.classList.add('recoil');
+    setTimeout(() => crosshair.classList.remove('recoil'), 90);
+
+    // 彈道起點（右下角傑里柯 941 槍口）
+    const startX = window.innerWidth * 0.66;
+    const startY = window.innerHeight * 0.72;
+
+    // 拋出金色黃銅彈殼粒子
+    state.particles.push({
+      x: window.innerWidth * 0.78,
+      y: window.innerHeight * 0.72,
+      vx: 180 + Math.random() * 140,
+      vy: -240 - Math.random() * 110,
+      size: 9,
+      color: '#e6b84c',
+      shape: 'casing',
+      rot: Math.random() * Math.PI,
+      vrot: 14 + Math.random() * 10,
+      life: 0.65,
+      maxLife: 0.65,
+    });
+
+    let hitSomething = false;
+    let isCrit = false;
+
+    // 1. 先檢查迷你山羌彈出目標（純開羌模式）
+    for (let i = state.miniTargets.length - 1; i >= 0; i--) {
+      const box = state.lastRenderMeta.miniHitboxes[i];
+      if (!box) continue;
+      const dist = Math.hypot(screenX - box.x, screenY - box.y);
+      if (dist <= box.r * 1.15) {
+        const gain = box.target.gold ? 3 : 1;
+        state.hits += gain;
+        if (box.target.gold) state.crits++;
+        state.combo++;
+        state.comboTimer = 2.6;
+        state.maxCombo = Math.max(state.maxCombo, state.combo);
+        state.viewers += box.target.gold ? 2400 : 850;
+        state.peakViewers = Math.max(state.peakViewers, state.viewers);
+        state.miniTargets.splice(i, 1);
+
+        Audio.playScream({ crit: box.target.gold, combo: state.combo });
+        if (box.target.gold) Audio.playCritDing();
+        spawnParticles(box.x, box.y, box.target.gold ? 18 : 10, {
+          colors: box.target.gold ? ['#ffe066', '#fff', '#ff9f1c'] : ['#d9a272', '#fff', '#ff6b6b'],
+        });
+        spawnScreamPop(box.x, box.y - 10, {
+          crit: box.target.gold,
+          mainText: box.target.gold ? '三羌暴擊RRRR！' : pick(M.SCREAM_VARIANTS),
+          subText: box.target.gold ? '+3 命中' : '命中迷你山羌',
+        });
+        hitSomething = true;
+        isCrit = box.target.gold;
+        break;
+      }
+    }
+
+    // 2. 檢查是否打落飛來的啞鈴／滷肉便當！
+    if (!hitSomething) {
+      for (let i = state.projectiles.length - 1; i >= 0; i--) {
+        const pr = state.projectiles[i];
+        const cam = { x: state.playerX * 1.15, y: 0.12, shakeX: state.shakeX, shakeY: state.shakeY };
+        const p = renderer.project(pr.x, pr.y, pr.z, cam);
+        const r = Math.max(32, p.scale * 0.34);
+        if (Math.hypot(screenX - p.x, screenY - p.y) <= r) {
+          state.projectiles.splice(i, 1);
+          state.hits += pr.kind === 'bento' ? 2 : 1;
+          state.combo++;
+          state.comboTimer = 2.6;
+          state.maxCombo = Math.max(state.maxCombo, state.combo);
+          state.viewers += 1200;
+          Audio.playCritDing();
+          Audio.playScream({ combo: state.combo });
+          spawnParticles(p.x, p.y, 16, { colors: ['#ffd166', '#fff', '#d9a774'] });
+          spawnScreamPop(p.x, p.y, {
+            crit: true,
+            mainText: pr.kind === 'bento' ? '沒收滷肉便當！' : '擊落啞鈴！',
+            subText: 'RRRRR！',
+          });
+          hitSomething = true;
+          isCrit = true;
+          break;
+        }
+      }
+    }
+
+    // 3. 檢查 Boss 弱點與本體
+    const meta = state.lastRenderMeta.bossBounds;
+    if (!hitSomething && meta) {
+      const spot = meta.activeSpot;
+      const box = meta.bodyBox;
+      const hitWeak = Math.hypot(screenX - spot.x, screenY - spot.y) <= spot.r * 1.18;
+      const hitBody =
+        screenX >= box.x - 16 &&
+        screenX <= box.x + box.w + 16 &&
+        screenY >= box.y - 26 &&
+        screenY <= box.y + box.h + 12;
+
+      if (hitWeak || hitBody) {
+        hitSomething = true;
+        isCrit = hitWeak;
+        const dmgBonus = hitWeak ? (state.activeWeak === 'horn' ? 3 : 2) : 1;
+        state.hits += dmgBonus;
+        if (hitWeak) state.crits++;
+        state.combo++;
+        state.comboTimer = 2.8;
+        state.maxCombo = Math.max(state.maxCombo, state.combo);
+        state.bossHitTimer = hitWeak ? 0.34 : 0.22;
+        state.bossScream = 0.65;
+        state.viewers += hitWeak ? 1800 + state.combo * 180 : 620 + state.combo * 90;
+        state.peakViewers = Math.max(state.peakViewers, state.viewers);
+
+        // 打中麥克風弱點可中斷正在預兆的光束！
+        let interrupted = false;
+        if (hitWeak && state.activeWeak === 'mic') {
+          const before = state.beams.length;
+          state.beams = state.beams.filter((b) => b.state === 'active');
+          interrupted = state.beams.length < before;
+        }
+
+        if (hitWeak) {
+          state.hitstop = 0.04;
+          state.shakeMag = Math.max(state.shakeMag, 12);
+          Audio.playCritDing();
+          state.weakTimer = 0.35; // 迅速換下一個弱點
+        }
+
+        Audio.playScream({ crit: hitWeak, combo: state.combo });
+        flashHit(hitWeak ? 'crit' : 'normal');
+
+        const sub = interrupted
+          ? '打斷施法！確定要拍嗎？！'
+          : hitWeak
+            ? `${spot.label}・${pick(M.HIT_SUBTITLES)}`
+            : state.combo % 3 === 0
+              ? pick(M.HIT_SUBTITLES)
+              : '';
+
+        spawnScreamPop(screenX, screenY - 12, { crit: hitWeak, subText: sub });
+        showHitReactionGif(hitWeak, hitWeak ? `${spot.label}・RRRRR！` : pick(M.SCREAM_VARIANTS));
+        spawnParticles(screenX, screenY, hitWeak ? 22 : 12, {
+          speed: hitWeak ? 360 : 240,
+          colors: hitWeak ? ['#ffe066', '#fff8d6', '#ff6b52', '#9bf0ff'] : ['#fff', '#ffd29d', '#ff8c61'],
+        });
+
+        if (hitWeak || Math.random() < 0.32) {
+          spawnDanmaku(
+            hitWeak ? `${spot.label}!! RRRRRRRRRR` : undefined,
+            hitWeak ? 'gold' : ''
+          );
+        }
+        if (state.combo % 6 === 0) {
+          Audio.speakMeme(pick(M.VOICE_LINES));
+        }
+      }
+    }
+
+    // 彈道光線
+    state.tracers.push({
+      x0: startX,
+      y0: startY,
+      x1: screenX,
+      y1: screenY,
+      crit: isCrit,
+      life: 0.16,
+      maxLife: 0.16,
+    });
+
+    if (!hitSomething) {
+      // 未命中地板／牆壁的小火花
+      spawnParticles(screenX, screenY, 5, { speed: 120, size: 4, colors: ['#e0d4c2', '#9bf0ff'] });
+    }
+  }
+
+  // =====================================
+  // 攻擊編排（6 階段，越來越狂）
+  // =====================================
+  function spawnAttackPattern() {
+    if (state.mode === 'arcade') {
+      // 純開羌模式只有輕量啞鈴／便當飛來，主打爽快連射
+      const lane = pick(LANES);
+      state.projectiles.push({
+        kind: Math.random() < 0.48 ? 'bento' : 'dumbbell',
+        x: lane,
+        y: -0.05 + (Math.random() - 0.5) * 0.25,
+        z: 3.1,
+        speed: 1.9 + Math.random() * 0.6,
+        seed: Math.random() * 6,
+      });
+      state.bossAttackPose = 0.35;
+      state.attackTimer = 1.65;
+      return;
+    }
+
+    const p = state.phaseIndex;
+    state.bossAttackPose = 0.52;
+    Audio.playTelegraph();
+
+    const roll = Math.random();
+    const teleScale = Math.max(0.58, 1.0 - p * 0.08);
+
+    // 偶爾預判玩家位置
+    const aimLane = Math.random() < 0.42 + p * 0.06
+      ? nearestLane(state.playerX)
+      : pick(LANES);
+
+    if (p === 0) {
+      // 暖身：單條直線預兆光
+      state.beams.push({
+        kind: 'vertical',
+        laneX: aimLane,
+        state: 'telegraph',
+        telegraphDur: 1.25 * teleScale,
+        remaining: 1.25 * teleScale,
+        activeDur: 0.28,
+        hitPlayer: false,
+      });
+      state.attackTimer = 2.15;
+    } else if (p === 1) {
+      if (roll < 0.65) {
+        state.beams.push({
+          kind: 'diagonal',
+          laneX: aimLane,
+          dir: Math.random() < 0.5 ? 1 : -1,
+          state: 'telegraph',
+          telegraphDur: 1.1 * teleScale,
+          remaining: 1.1 * teleScale,
+          activeDur: 0.26,
+          hitPlayer: false,
+        });
+      } else {
+        state.projectiles.push({
+          kind: Math.random() < 0.45 ? 'bento' : 'dumbbell',
+          x: aimLane,
+          y: -0.08,
+          z: 3.5,
+          speed: 2.1,
+          seed: Math.random() * 6,
+        });
+      }
+      state.attackTimer = 1.75;
+    } else if (p === 2) {
+      // 二刀流交叉
+      const otherLane = pick(LANES.filter((l) => l !== aimLane));
+      state.beams.push(
+        {
+          kind: 'vertical',
+          laneX: aimLane,
+          state: 'telegraph',
+          telegraphDur: 1.08 * teleScale,
+          remaining: 1.08 * teleScale,
+          activeDur: 0.26,
+          hitPlayer: false,
+        },
+        {
+          kind: 'diagonal',
+          laneX: otherLane,
+          dir: aimLane > otherLane ? 1 : -1,
+          state: 'telegraph',
+          telegraphDur: 1.25 * teleScale,
+          remaining: 1.25 * teleScale,
+          activeDur: 0.26,
+          hitPlayer: false,
+        }
+      );
+      state.attackTimer = 1.85;
+    } else if (p === 3) {
+      // 橫掃缺口光束（逼玩家站到綠色缺口！）
+      if (roll < 0.55) {
+        state.beams.push({
+          kind: 'sweep',
+          laneX: pick(LANES),
+          state: 'telegraph',
+          telegraphDur: 1.28 * teleScale,
+          remaining: 1.28 * teleScale,
+          activeDur: 0.3,
+          hitPlayer: false,
+        });
+      } else {
+        // 雙線 + 飛便當
+        const safe = pick(LANES);
+        LANES.filter((l) => l !== safe).forEach((lane) => {
+          state.beams.push({
+            kind: 'vertical',
+            laneX: lane,
+            state: 'telegraph',
+            telegraphDur: 1.0 * teleScale,
+            remaining: 1.0 * teleScale,
+            activeDur: 0.26,
+            hitPlayer: false,
+          });
+        });
+        state.projectiles.push({
+          kind: 'bento',
+          x: safe,
+          y: -0.02,
+          z: 3.3,
+          speed: 2.2,
+          seed: Math.random() * 6,
+        });
+      }
+      state.attackTimer = 1.6;
+    } else {
+      // 階段五／終極三槍：高速連閃 + 啞鈴風暴
+      const safe = pick(LANES);
+      if (roll < 0.45) {
+        state.beams.push({
+          kind: 'sweep',
+          laneX: safe,
+          state: 'telegraph',
+          telegraphDur: 1.02 * teleScale,
+          remaining: 1.02 * teleScale,
+          activeDur: 0.28,
+          hitPlayer: false,
+        });
+      } else {
+        LANES.filter((l) => l !== safe).forEach((lane, idx) => {
+          state.beams.push({
+            kind: idx === 0 ? 'vertical' : 'diagonal',
+            laneX: lane,
+            dir: lane < 0 ? 1 : -1,
+            state: 'telegraph',
+            telegraphDur: (0.95 + idx * 0.14) * teleScale,
+            remaining: (0.95 + idx * 0.14) * teleScale,
+            activeDur: 0.26,
+            hitPlayer: false,
+          });
+        });
+      }
+      if (Math.random() < 0.6) {
+        state.projectiles.push({
+          kind: Math.random() < 0.35 ? 'bento' : 'dumbbell',
+          x: pick(LANES),
+          y: -0.06,
+          z: 3.0,
+          speed: 2.65,
+          seed: Math.random() * 6,
+        });
+      }
+      state.attackTimer = p >= 5 ? 1.2 : 1.38;
+    }
+  }
+
+  function nearestLane(x) {
+    let best = LANES[1];
+    let minD = Infinity;
+    for (const l of LANES) {
+      const d = Math.abs(x - l);
+      if (d < minD) { minD = d; best = l; }
+    }
+    return best;
+  }
+
+  function damagePlayer(amount) {
+    if (state.invuln > 0 || !state.playing) return;
+    state.hp = Math.max(0, state.hp - amount);
+    state.invuln = 0.72;
+    state.combo = 0;
+    state.shakeMag = Math.max(state.shakeMag, 20);
+    state.crackLevel = Math.min(5, state.crackLevel + 1);
+    state.lowHp = state.hp < 32;
+    updateCracks(state.crackLevel);
+    flashHit('player');
+    Audio.playPlayerHit();
+    spawnScreamPop(window.innerWidth * 0.5, window.innerHeight * 0.36, {
+      player: true,
+      mainText: 'RRRRRRRR！',
+      subText: pick(M.PLAYER_HIT_SUBS),
+    });
+    showHitReactionGif(true, '鏡頭裂了！RRRRR！');
+    spawnDanmaku('鏡頭裂啦！！確定要拍嗎？！', 'red');
+
+    if (state.mode === 'corridor' && state.hp < 10) {
+      finishGame(false);
+    }
+  }
+
+  // =====================================
+  // 主更新迴圈
+  // =====================================
+  function update(dt) {
+    state.time += dt;
+
+    // 震動衰減
+    if (state.shakeMag > 0.1) {
+      state.shakeX = (Math.random() - 0.5) * state.shakeMag * 2;
+      state.shakeY = (Math.random() - 0.5) * state.shakeMag * 2;
+      state.shakeMag *= Math.pow(0.01, dt);
+    } else {
+      state.shakeX = 0;
+      state.shakeY = 0;
+      state.shakeMag = 0;
+    }
+
+    if (state.screen === 'title') {
+      // 標題畫面待機生動擺動
+      state.bossX = Math.sin(state.time * 0.7) * 0.25;
+      return;
+    }
+
+    if (!state.playing) return;
+
+    if (state.hitstop > 0) {
+      state.hitstop -= dt;
+      return;
+    }
+
+    state.runTime += dt;
+    state.scrollOffset += dt * (state.mode === 'corridor' ? 2.4 + state.phaseIndex * 0.32 : 1.0);
+    state.gunRecoil = Math.max(0, state.gunRecoil - dt * 6.5);
+    state.fireCooldown = Math.max(0, state.fireCooldown - dt);
+    state.invuln = Math.max(0, state.invuln - dt);
+    state.bossHitTimer = Math.max(0, state.bossHitTimer - dt);
+    state.bossAttackPose = Math.max(0, state.bossAttackPose - dt);
+    state.bossScream = Math.max(0, state.bossScream - dt);
+
+    if (state.comboTimer > 0) {
+      state.comboTimer -= dt;
+      if (state.comboTimer <= 0) state.combo = 0;
+    }
+
+    // 玩家左右移動
+    const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    const moveSpeed = 3.2;
+    state.playerVx += (dir * moveSpeed - state.playerVx) * Math.min(1, dt * 14);
+    state.playerX = Math.max(-1.22, Math.min(1.22, state.playerX + state.playerVx * dt));
+
+    // Boss 左右走位
+    if (Math.abs(state.bossX - state.bossTargetX) < 0.05) {
+      if (Math.random() < dt * (state.mode === 'arcade' ? 2.2 : 0.75 + state.phaseIndex * 0.22)) {
+        state.bossTargetX = pick([-0.68, -0.32, 0, 0.32, 0.68]);
+      }
+    }
+    const bossSpd = state.mode === 'arcade' ? 2.2 : 0.8 + state.phaseIndex * 0.22;
+    state.bossX += (state.bossTargetX - state.bossX) * Math.min(1, dt * bossSpd);
+
+    // 弱點輪替
+    state.weakTimer -= dt;
+    if (state.weakTimer <= 0) {
+      const others = WEAK_POINTS.filter((wp) => wp !== state.activeWeak);
+      state.activeWeak = pick(others);
+      state.weakTimer = state.mode === 'arcade' ? 3.2 : 4.2;
+    }
+
+    // 推進進度 / 計時
+    if (state.mode === 'corridor') {
+      const speed = 5.0; // 約 60 秒走完 300 cm
+      state.distance = Math.max(0, state.distance - speed * dt);
+      const phase = M.getPhaseByDistance(state.distance);
+      if (phase.index !== state.phaseIndex) {
+        state.phaseIndex = phase.index;
+        spawnDanmaku(`【${phase.name}】${phase.quote}`, 'gold');
+        if (phase.index >= 4) Audio.speakMeme('請大家一定要傳承我的精神');
+      }
+      if (state.distance <= 0) {
+        finishGame(state.hp >= 10);
+        return;
+      }
+    } else {
+      state.arcadeLeft = Math.max(0, state.arcadeLeft - dt);
+      state.phaseIndex = Math.min(5, Math.floor((60 - state.arcadeLeft) / 10));
+      if (state.arcadeLeft <= 0) {
+        finishGame(true);
+        return;
+      }
+
+      // 迷你山羌生成
+      state.miniTimer -= dt;
+      if (state.miniTimer <= 0 && state.miniTargets.length < 3) {
+        state.miniTargets.push({
+          x: (Math.random() - 0.5) * 2.4,
+          y: -0.25 + Math.random() * 0.65,
+          z: 2.3 + Math.random() * 0.9,
+          life: 2.4,
+          gold: Math.random() < 0.28,
+          seed: Math.random() * 10,
+        });
+        state.miniTimer = 0.8 + Math.random() * 0.6;
+      }
+    }
+
+    // 更新迷你山羌
+    for (let i = state.miniTargets.length - 1; i >= 0; i--) {
+      state.miniTargets[i].life -= dt;
+      if (state.miniTargets[i].life <= 0) state.miniTargets.splice(i, 1);
+    }
+
+    // 攻擊排程
+    state.attackTimer -= dt;
+    if (state.attackTimer <= 0) spawnAttackPattern();
+
+    // 更新光束
+    for (let i = state.beams.length - 1; i >= 0; i--) {
+      const b = state.beams[i];
+      b.remaining -= dt;
+      if (b.state === 'telegraph' && b.remaining <= 0) {
+        b.state = 'active';
+        b.remaining = b.activeDur;
+        Audio.playBeamFire();
+        state.shakeMag = Math.max(state.shakeMag, 5);
+      } else if (b.state === 'active') {
+        if (!b.hitPlayer) {
+          const hit = b.kind === 'sweep'
+            ? Math.abs(state.playerX - b.laneX) > 0.36
+            : Math.abs(state.playerX - b.laneX) < (b.kind === 'vertical' ? 0.33 : 0.3);
+          if (hit) {
+            b.hitPlayer = true;
+            damagePlayer(12 + state.phaseIndex * 1.4);
+          }
+        }
+        if (b.remaining <= 0) state.beams.splice(i, 1);
+      }
+    }
+
+    // 更新飛來的啞鈴／滷肉便當
+    for (let i = state.projectiles.length - 1; i >= 0; i--) {
+      const pr = state.projectiles[i];
+      pr.z -= pr.speed * dt;
+      if (pr.z <= 0.42) {
+        if (Math.abs(state.playerX - pr.x) < 0.36) {
+          damagePlayer(state.mode === 'arcade' ? 5 : 10);
+        }
+        state.projectiles.splice(i, 1);
+      }
+    }
+
+    // 更新彈道與粒子
+    for (let i = state.tracers.length - 1; i >= 0; i--) {
+      state.tracers[i].life -= dt;
+      if (state.tracers[i].life <= 0) state.tracers.splice(i, 1);
+    }
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 420 * dt;
+      pt.rot += pt.vrot * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+
+    // 背景隨機彈幕與觀眾數成長
+    state.danmakuTimer -= dt;
+    if (state.danmakuTimer <= 0) {
+      spawnDanmaku();
+      state.danmakuTimer = 1.6 + Math.random() * 1.8;
+    }
+    state.viewers += dt * (28 + state.combo * 14);
+    state.peakViewers = Math.max(state.peakViewers, state.viewers);
+
+    updateHUD();
+  }
+
+  function updateHUD() {
+    hudPercent.textContent = Math.max(0, state.hp).toFixed(1);
+    hudHits.textContent = String(state.hits);
+    hudCombo.textContent = String(state.combo);
+    hudViewers.textContent = M.formatViewers(state.viewers);
+
+    // 凌晨 02:20 起算的惡搞直播時間
+    const secTotal = Math.floor(state.runTime);
+    const mm = 20 + Math.floor(secTotal / 60);
+    const ss = secTotal % 60;
+    hudLiveTime.textContent = `02:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+
+    const phase = M.getPhaseByDistance(state.distance);
+    hudPhase.textContent = state.mode === 'arcade' ? '純開羌・狂暴模式' : phase.name;
+
+    if (state.mode === 'arcade') {
+      hudDistanceWrap.querySelector('.hud-dist-label').textContent = '剩餘';
+      hudDistance.textContent = Math.ceil(state.arcadeLeft);
+      hudDistanceWrap.querySelector('.hud-dist-unit').textContent = '秒';
+      const pct = (60 - state.arcadeLeft) / 60;
+      hudRulerMarker.style.left = `${(pct * 100).toFixed(1)}%`;
+    } else {
+      hudDistanceWrap.querySelector('.hud-dist-label').textContent = '還有';
+      hudDistance.textContent = Math.ceil(state.distance);
+      hudDistanceWrap.querySelector('.hud-dist-unit').textContent = 'cm';
+      const pct = (300 - state.distance) / 300;
+      hudRulerMarker.style.left = `${(pct * 100).toFixed(1)}%`;
+    }
+    hudRulerFill.style.width = `${Math.max(0, state.hp)}%`;
+  }
+
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    update(dt);
+    state.lastRenderMeta = renderer.render(state);
+    requestAnimationFrame(loop);
+  }
+
+  // =====================================
+  // 排行榜 (localStorage)
+  // =====================================
+  function loadBoard() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      return {
+        corridor: Array.isArray(raw.corridor) ? raw.corridor : [],
+        arcade: Array.isArray(raw.arcade) ? raw.arcade : [],
+      };
+    } catch {
+      return { corridor: [], arcade: [] };
+    }
+  }
+
+  function saveToBoard() {
+    if (!state.lastResult || scoreSavedForRun) return;
+    const name = ($('playerNameInput').value.trim() || '無名山羌').slice(0, 12);
+    localStorage.setItem(NAME_KEY, name);
+    const board = loadBoard();
+    const list = board[state.lastResult.mode];
+    list.push({
+      name,
+      percent: state.lastResult.percent,
+      hits: state.lastResult.hits,
+      crits: state.lastResult.crits,
+      rank: state.lastResult.rank,
+      survived: state.lastResult.survived,
+      ts: Date.now(),
+    });
+    if (state.lastResult.mode === 'corridor') {
+      list.sort((a, b) => (b.survived - a.survived) || (b.percent - a.percent) || (b.hits - a.hits));
+    } else {
+      list.sort((a, b) => (b.hits - a.hits) || (b.crits - a.crits));
+    }
+    board[state.lastResult.mode] = list.slice(0, 10);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(board));
+    scoreSavedForRun = true;
+    $('saveScoreBtn').textContent = '已登錄';
+    showToast(`已登錄到本機排行榜：${name}`);
+  }
+
+  function renderLeaderboard(mode) {
+    currentRankMode = mode;
+    document.querySelectorAll('.rank-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.rankMode === mode);
+    });
+    const list = loadBoard()[mode];
+    const el = $('rankList');
+    if (!list.length) {
+      el.innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">還沒有紀錄，快來當第一個傳奇羌王！</div>';
+      return;
+    }
+    el.innerHTML = list
+      .map((item, i) => `
+        <div class="rank-row">
+          <div class="rank-pos">${i + 1}</div>
+          <div>
+            <div class="rank-name">${escapeHtml(item.name)}</div>
+            <div class="rank-title">${escapeHtml(item.rank)}・暴擊 ${item.crits} 次</div>
+          </div>
+          <div class="rank-score">${mode === 'arcade' ? `${item.hits} 發` : `${Number(item.percent).toFixed(1)}%`}</div>
+          <div class="rank-title">${mode === 'arcade' ? `${Number(item.percent).toFixed(0)}% 電量` : `${item.hits} 發`}</div>
+        </div>
+      `)
+      .join('');
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  // =====================================
+  // 分享連結、QR Code 與成績卡匯出
+  // =====================================
+  function buildShareUrl(includeChallenge = true) {
+    const base = `${window.location.href.split('?')[0].split('#')[0]}`;
+    if (!includeChallenge || !state.lastResult) return base;
+    const name = ($('playerNameInput').value.trim() || localStorage.getItem(NAME_KEY) || '好友').slice(0, 12);
+    const token = M.encodeChallenge({
+      n: name,
+      m: state.lastResult.mode,
+      p: state.lastResult.percent,
+      h: state.lastResult.hits,
+      r: state.lastResult.rank,
+    });
+    return token ? `${base}?c=${token}` : base;
+  }
+
+  function renderQR(url) {
+    const warn = $('qrWarning');
+    if (url.startsWith('file://')) {
+      warn.classList.remove('hidden');
+      warn.textContent = '目前是用本機檔案 (file://) 開啟，手機掃描無法直接開啟本機路徑。建議把這個資料夾上傳到 Netlify Drop / GitHub Pages，或用區域網路伺服器開啟，再把網址貼在下方即時產生 QR Code！';
+    } else if (/localhost|127\.0\.0\.1/.test(url)) {
+      warn.classList.remove('hidden');
+      warn.textContent = '目前網址為 localhost，只限這台電腦自己開啟。要讓同 Wi-Fi 的手機掃碼，請把 localhost 換成這台電腦的區網 IP（例如 http://192.168.1.x:8080/），或部署成公開網址！';
+    } else {
+      warn.classList.add('hidden');
+    }
+
+    try {
+      QR.renderToCanvas($('qrCanvas'), url, { size: 224, margin: 4 });
+    } catch (e) {
+      warn.classList.remove('hidden');
+      warn.textContent = `網址過長無法產生 QR Code：${e.message}`;
+    }
+  }
+
+  function openShareModal(includeChallenge) {
+    const url = buildShareUrl(includeChallenge);
+    $('shareUrlInput').value = url;
+    renderQR(url);
+    $('nativeShareBtn').classList.toggle('hidden', !navigator.share);
+    shareModal.classList.remove('hidden');
+  }
+
+  async function copyText(text, successMsg = '已複製分享連結！') {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+    } catch {
+      const inp = document.createElement('textarea');
+      inp.value = text;
+      document.body.appendChild(inp);
+      inp.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg);
+      } catch {
+        showToast('請手動複製欄位中的網址');
+      }
+      inp.remove();
+    }
+  }
+
+  // 匯出可發限動／LINE 的 PNG 成績卡（內含 QR Code）
+  function downloadScoreCard() {
+    if (!state.lastResult) return;
+    const res = state.lastResult;
+    const name = ($('playerNameInput').value.trim() || localStorage.getItem(NAME_KEY) || '林口直播主').slice(0, 12);
+    const url = buildShareUrl(true);
+
+    const card = document.createElement('canvas');
+    card.width = 960;
+    card.height = 540;
+    const ctx = card.getContext('2d');
+
+    // 背景
+    const bg = ctx.createLinearGradient(0, 0, 960, 540);
+    bg.addColorStop(0, '#1e140d');
+    bg.addColorStop(0.55, '#0d0907');
+    bg.addColorStop(1, '#1a0e0b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 960, 540);
+
+    // 金色邊框
+    ctx.strokeStyle = 'rgba(230, 164, 82, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(22, 22, 916, 496);
+
+    // 標題
+    ctx.fillStyle = '#e6a452';
+    ctx.font = '700 18px "Noto Sans TC", sans-serif';
+    ctx.fillText('惡名昭彰・深夜林口三公尺', 58, 78);
+
+    ctx.fillStyle = '#f4efe6';
+    ctx.font = '900 58px "Noto Serif TC", "PMingLiU", serif';
+    ctx.fillText('開館長山羌', 54, 152);
+
+    ctx.fillStyle = '#ff927a';
+    ctx.font = '700 24px "Noto Serif TC", serif';
+    ctx.fillText(res.survived ? `戰績：${res.rank}（已解鎖戰敗CG）` : '戰績：館長倒地（確定要拍嗎？）', 58, 200);
+
+    // 玩家名稱
+    ctx.fillStyle = 'rgba(244, 239, 230, 0.72)';
+    ctx.font = '500 18px "Noto Sans TC", sans-serif';
+    ctx.fillText(`實況主：${name}`, 58, 240);
+
+    // 數據格
+    const boxes = [
+      ['剩餘完整度', `${res.percent.toFixed(1)}%`],
+      ['命中山羌', `${res.hits} 發`],
+      ['暴擊弱點', `${res.crits} 次`],
+      ['最長連叫 RRR', `${res.maxCombo} 連`],
+    ];
+    boxes.forEach(([label, val], idx) => {
+      const bx = 58 + (idx % 2) * 265;
+      const by = 278 + Math.floor(idx / 2) * 102;
+      ctx.fillStyle = 'rgba(244, 239, 230, 0.06)';
+      ctx.fillRect(bx, by, 246, 84);
+      ctx.strokeStyle = 'rgba(244, 239, 230, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx, by, 246, 84);
+      ctx.fillStyle = 'rgba(244, 239, 230, 0.65)';
+      ctx.font = '500 15px sans-serif';
+      ctx.fillText(label, bx + 18, by + 30);
+      ctx.fillStyle = '#ffe09a';
+      ctx.font = '700 32px "Noto Serif TC", serif';
+      ctx.fillText(val, bx + 18, by + 68);
+    });
+
+    // 右側 QR Code
+    const qrC = document.createElement('canvas');
+    try {
+      QR.renderToCanvas(qrC, url, { size: 260, margin: 4 });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(634, 126, 260, 260);
+      ctx.drawImage(qrC, 634, 126, 260, 260);
+    } catch {}
+    ctx.fillStyle = '#f4efe6';
+    ctx.font = '700 18px "Noto Serif TC", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('掃碼接受戰帖開羌', 764, 424);
+    ctx.fillStyle = 'rgba(244, 239, 230, 0.55)';
+    ctx.font = '400 13px sans-serif';
+    ctx.fillText('RRRRRRRRR——！', 764, 452);
+
+    const a = document.createElement('a');
+    a.download = `開館長山羌_${name}_${res.hits}發.png`;
+    a.href = card.toDataURL('image/png');
+    a.click();
+    showToast('已下載成績分享卡 PNG！');
+  }
+
+  // 解析網址上的戰帖 ?c=
+  function checkIncomingChallenge() {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('c');
+    if (!token) return;
+    const ch = M.decodeChallenge(token);
+    if (!ch) return;
+    const banner = $('challengeBanner');
+    const text = $('challengeText');
+    const modeLabel = ch.m === 'arcade' ? '純開羌 60秒' : '走廊挑戰';
+    text.textContent = `【${ch.n}】在${modeLabel}打出 ${ch.h} 發 / ${ch.p.toFixed(1)}%（稱號：${ch.r}）！敢不敢超越他？`;
+    banner.classList.remove('hidden');
+  }
+
+  // 渲染經典梗圖庫卡片
+  function initMemeArchive() {
+    $('memeCards').innerHTML = M.MEME_ARCHIVE.map((item) => `
+      <div class="meme-item">
+        <h3>${escapeHtml(item.title)}</h3>
+        <p>${escapeHtml(item.body)}</p>
+      </div>
+    `).join('');
+  }
+
+  // =====================================
+  // 事件綁定
+  // =====================================
+  function syncAudioUI() {
+    $('soundToggleBtn').setAttribute('aria-pressed', String(Audio.enabled));
+    $('soundIcon').textContent = Audio.enabled ? '🔊' : '🔇';
+    $('soundLabel').textContent = Audio.enabled ? '音效開' : '音效關';
+    $('hudSoundBtn').textContent = Audio.enabled ? '🔊' : '🔇';
+
+    $('voiceToggleBtn').setAttribute('aria-pressed', String(Audio.voiceEnabled));
+    $('voiceIcon').textContent = Audio.voiceEnabled ? '🗣️' : '🤫';
+    $('voiceLabel').textContent = Audio.voiceEnabled ? '台詞開' : '台詞關';
+  }
+
+  $('soundToggleBtn').addEventListener('click', () => {
+    Audio.setEnabled(!Audio.enabled);
+    syncAudioUI();
+    if (Audio.enabled) {
+      Audio.unlock();
+      Audio.playTestChirp();
+      showToast('音效已開啟（已播放測試音）');
+    }
+  });
+  $('hudSoundBtn').addEventListener('click', () => {
+    Audio.setEnabled(!Audio.enabled);
+    syncAudioUI();
+    if (Audio.enabled) {
+      Audio.unlock();
+      Audio.playTestChirp();
+    }
+  });
+  // 任意第一次點擊或按鍵立即解鎖 Web Audio（防止瀏覽器自動靜音）
+  ['pointerdown', 'keydown', 'touchstart'].forEach((evt) => {
+    window.addEventListener(evt, () => Audio.unlock(), { once: true, passive: true });
+  });
+  $('voiceToggleBtn').addEventListener('click', () => {
+    const next = !Audio.voiceEnabled;
+    Audio.setVoiceEnabled(next);
+    syncAudioUI();
+    showToast(next ? '已開啟台灣迷因語音台詞！' : '已關閉語音台詞');
+    if (next) Audio.speakMeme('確定要拍嗎？', true);
+  });
+
+  document.querySelectorAll('.mode-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.mode-pill').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.mode = btn.dataset.mode;
+    });
+  });
+
+  $('startBtn').addEventListener('click', startGame);
+  $('playAgainBtn').addEventListener('click', startGame);
+  $('restartFromPauseBtn').addEventListener('click', startGame);
+  $('resumeBtn').addEventListener('click', () => setScreen('playing'));
+  $('quitToTitleBtn').addEventListener('click', () => setScreen('title'));
+  $('backTitleBtn').addEventListener('click', () => setScreen('title'));
+  $('hudPauseBtn').addEventListener('click', () => {
+    if (state.screen === 'playing') setScreen('paused');
+    else if (state.screen === 'paused') setScreen('playing');
+  });
+
+  $('clearChallengeBtn').addEventListener('click', () => {
+    $('challengeBanner').classList.add('hidden');
+  });
+
+  // 戰敗CG 控制列按鈕
+  $('cgReplayBtn').addEventListener('click', () => {
+    Audio.unlock();
+    startDefeatCgCutscene(true);
+  });
+  $('cgVoiceBtn').addEventListener('click', () => {
+    cgVoiceOn = !cgVoiceOn;
+    $('cgVoiceBtn').classList.toggle('active', cgVoiceOn);
+    $('cgVoiceBtn').textContent = cgVoiceOn ? '🔊 語音開' : '🔇 語音關';
+    if (!cgVoiceOn && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+  });
+  $('cgYoutubeBtn').addEventListener('click', toggleYoutubeEmbed);
+  $('cgCustomAudioInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (cgCustomAudioUrl) URL.revokeObjectURL(cgCustomAudioUrl);
+    cgCustomAudioUrl = URL.createObjectURL(file);
+    const customAudio = $('cgCustomAudio');
+    customAudio.src = cgCustomAudioUrl;
+    showToast(`已載入語音檔：${file.name}`);
+    startDefeatCgCutscene(true);
+  });
+
+  // 視窗開啟/關閉
+  $('rankBtn').addEventListener('click', () => {
+    renderLeaderboard(state.mode);
+    rankModal.classList.remove('hidden');
+  });
+  document.querySelectorAll('.rank-tab').forEach((btn) => {
+    btn.addEventListener('click', () => renderLeaderboard(btn.dataset.rankMode));
+  });
+  $('memeListBtn').addEventListener('click', () => memeModal.classList.remove('hidden'));
+  $('previewCgBtn').addEventListener('click', () => {
+    memeModal.classList.add('hidden');
+    Audio.unlock();
+    state.lastResult = {
+      mode: state.mode,
+      survived: true,
+      percent: 100.0,
+      hits: 0,
+      crits: 0,
+      maxCombo: 0,
+      peakViewers: 22000,
+      distanceLeft: 0,
+      rank: 'CG 鑑賞模式',
+    };
+    setScreen('result');
+    $('resultTitle').textContent = '戰敗CG 鑑賞';
+    $('resultKicker').textContent = '照顧我的老婆跟小孩・動態語音演出';
+    $('resultQuote').textContent = '「請大家照顧我的老婆跟小孩，拜託大家！還有我的媽媽……RRRRRRR——！」';
+    $('resultBadgeCaption').textContent = '山羌館長倒地戰敗CG';
+    $('resMainLabel').textContent = '剩餘完整度';
+    $('resPercent').textContent = '100.0';
+    $('resHits').textContent = '—';
+    $('resCrits').textContent = '—';
+    $('resMaxCombo').textContent = '—';
+    $('resViewers').textContent = '2.2萬';
+    $('resRank').textContent = 'CG 鑑賞';
+    startDefeatCgCutscene(true);
+  });
+  $('controlsBtn').addEventListener('click', () => controlsModal.classList.remove('hidden'));
+
+  $('titleShareBtn').addEventListener('click', () => openShareModal(false));
+  $('openQrBtn').addEventListener('click', () => openShareModal(true));
+  $('copyLinkBtn').addEventListener('click', () => copyText(buildShareUrl(true)));
+  $('modalCopyBtn').addEventListener('click', () => copyText($('shareUrlInput').value));
+  $('downloadCardBtn').addEventListener('click', downloadScoreCard);
+  $('saveScoreBtn').addEventListener('click', saveToBoard);
+
+  $('shareUrlInput').addEventListener('input', (e) => {
+    renderQR(e.target.value.trim() || window.location.href);
+  });
+
+  $('downloadQrBtn').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.download = '開館長山羌_QR.png';
+    a.href = $('qrCanvas').toDataURL('image/png');
+    a.click();
+    showToast('已下載 QR Code 圖片！');
+  });
+
+  $('nativeShareBtn').addEventListener('click', () => {
+    if (!navigator.share) return;
+    const url = $('shareUrlInput').value;
+    navigator.share({
+      title: '開館長山羌 — 深夜林口三公尺',
+      text: state.lastResult
+        ? `我在《開館長山羌》打出 ${state.lastResult.hits} 發 / ${state.lastResult.percent.toFixed(1)}%【${state.lastResult.rank}】，敢不敢來挑戰？`
+        : '來玩超鬧的第一人稱迷因遊戲《開館長山羌》！',
+      url,
+    }).catch(() => {});
+  });
+
+  document.querySelectorAll('[data-close]').forEach((btn) => {
+    btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((bd) => {
+    bd.addEventListener('click', (e) => {
+      if (e.target === bd && bd !== pauseModal) bd.classList.add('hidden');
+    });
+  });
+
+  // 鍵盤操作
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+    if (e.code === 'Space' && state.playing) {
+      e.preventDefault();
+      fireAt(state.aimX, state.aimY);
+    }
+    if (e.code === 'Escape') {
+      if (state.screen === 'playing') setScreen('paused');
+      else if (state.screen === 'paused') setScreen('playing');
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+  });
+
+  // 滑鼠瞄準與射擊
+  window.addEventListener('mousemove', (e) => {
+    state.aimX = e.clientX;
+    state.aimY = e.clientY;
+    crosshair.style.left = `${e.clientX}px`;
+    crosshair.style.top = `${e.clientY}px`;
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!state.playing) return;
+    state.aimX = e.clientX;
+    state.aimY = e.clientY;
+    crosshair.style.left = `${e.clientX}px`;
+    crosshair.style.top = `${e.clientY}px`;
+    fireAt(e.clientX, e.clientY);
+  });
+
+  // 手機觸控按鈕
+  const bindHold = (el, key) => {
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[key] = true; });
+    el.addEventListener('pointerup', () => { keys[key] = false; });
+    el.addEventListener('pointerleave', () => { keys[key] = false; });
+    el.addEventListener('pointercancel', () => { keys[key] = false; });
+  };
+  bindHold($('touchLeftBtn'), 'left');
+  bindHold($('touchRightBtn'), 'right');
+  $('touchFireBtn').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!state.playing) return;
+    const boss = state.lastRenderMeta.bossBounds;
+    const tx = boss ? boss.center.x : window.innerWidth * 0.5;
+    const ty = boss ? boss.center.y : window.innerHeight * 0.42;
+    fireAt(tx, ty);
+  });
+
+  // 初始化
+  initMemeArchive();
+  checkIncomingChallenge();
+  syncAudioUI();
+  setScreen('title');
+  requestAnimationFrame(loop);
+})();

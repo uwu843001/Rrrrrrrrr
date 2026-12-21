@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0a08" />
+  <title>開館長山羌 — 深夜林口三公尺</title>
+  <meta name="description" content="第一人稱惡搞迷因射擊閃避遊戲！距離山羌館長 300 公分，你能開出幾發三羌、剩幾％電量撐到終點？" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="state-title">
+    <!-- 主遊戲畫布 -->
+    <canvas id="gameCanvas" aria-label="開館長山羌 遊戲畫面"></canvas>
+
+    <!-- 鏡頭碎裂與受擊暗角疊層 -->
+    <svg id="crackOverlay" class="crack-overlay" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div id="hitVignette" class="hit-vignette" aria-hidden="true"></div>
+    <div id="flashOverlay" class="flash-overlay" aria-hidden="true"></div>
+
+    <!-- 彈幕層 -->
+    <div id="danmakuLayer" class="danmaku-layer" aria-hidden="true"></div>
+
+    <!-- RRRRR 大字幕爆炸層 -->
+    <div id="screamLayer" class="scream-layer" aria-hidden="true"></div>
+
+    <!-- 中槍反應 GIF 動態彈窗 -->
+    <div id="hitReactionPopup" class="hit-reaction-popup hidden" aria-hidden="true">
+      <img id="hitReactionImg" src="assets/hit-reaction.png" alt="中槍反應梗圖" />
+      <div id="hitReactionTag" class="hit-reaction-tag">RRRRRRRR！</div>
+    </div>
+
+    <!-- 開始時的刀光斬擊轉場 -->
+    <div id="slashTransition" class="slash-transition" aria-hidden="true">
+      <div class="slash-line"></div>
+    </div>
+
+    <!-- 標題畫面 UI（仿斬撃豆腐直書風格） -->
+    <div id="titleUI" class="title-ui">
+      <div class="title-left">
+        <div class="vertical-title" aria-label="開館長山羌">
+          <div class="title-col">開館長</div>
+          <div class="title-col accent">山羌</div>
+        </div>
+        <div class="title-parody-stamp">
+          <span>翼更贏金</span>
+          <span>亮克縞紈</span>
+        </div>
+        <div id="challengeBanner" class="challenge-banner hidden" role="status">
+          <div class="challenge-label">好友戰帖</div>
+          <div id="challengeText" class="challenge-text"></div>
+          <button id="clearChallengeBtn" class="mini-ghost-btn" type="button">忽略</button>
+        </div>
+      </div>
+
+      <div class="title-top-right">
+        <button id="soundToggleBtn" class="icon-pill-btn" type="button" aria-pressed="true" title="切換音效">
+          <span class="btn-icon" id="soundIcon">🔊</span>
+          <span id="soundLabel">音效開</span>
+        </button>
+        <button id="voiceToggleBtn" class="icon-pill-btn" type="button" aria-pressed="false" title="切換語音台詞">
+          <span class="btn-icon" id="voiceIcon">🗣️</span>
+          <span id="voiceLabel">台詞關</span>
+        </button>
+        <button id="titleShareBtn" class="icon-pill-btn" type="button" title="分享連結或 QR Code">
+          <span class="btn-icon">▦</span>
+          <span>分享・QR</span>
+        </button>
+      </div>
+
+      <div class="title-bottom-right">
+        <p class="title-tagline">
+          距離山羌館長 300 公分。<br />
+          打得到幾發、剩幾％電量撐到終點？
+        </p>
+
+        <div class="mode-pills" role="radiogroup" aria-label="遊戲模式">
+          <button class="mode-pill active" data-mode="corridor" type="button">走廊挑戰 300cm</button>
+          <button class="mode-pill" data-mode="arcade" type="button">純開羌 60秒</button>
+        </div>
+
+        <button id="startBtn" class="primary-cream-btn" type="button">開始開羌</button>
+
+        <div class="title-sub-actions">
+          <button id="rankBtn" class="subtle-link-btn" type="button">本機排行</button>
+          <button id="memeListBtn" class="subtle-link-btn" type="button">經典梗圖庫</button>
+          <button id="controlsBtn" class="subtle-link-btn" type="button">操作說明</button>
+        </div>
+      </div>
+
+      <div class="title-footer-note">
+        純屬台灣網路迷因惡搞創作・無真實暴力與血腥內容
+      </div>
+    </div>
+
+    <!-- 遊玩中 HUD（仿斬撃豆腐上方刻度尺） -->
+    <div id="hudUI" class="hud-ui hidden">
+      <div class="hud-top-row">
+        <div class="hud-left">
+          <div class="hud-percent-wrap">
+            <span id="hudPercent" class="hud-percent">100.0</span><span class="hud-percent-sign">%</span>
+          </div>
+          <div class="hud-sub-stat" id="hudSubLeft">電量・鏡頭完整度</div>
+        </div>
+
+        <div class="hud-center">
+          <div class="live-badge">
+            <span class="live-dot"></span>
+            <span>LIVE</span>
+            <span id="hudLiveTime">02:20</span>
+          </div>
+          <div id="hudPhase" class="hud-phase">暖身直播</div>
+        </div>
+
+        <div class="hud-right">
+          <div id="hudDistanceWrap" class="hud-distance-wrap">
+            <span class="hud-dist-label">還有</span>
+            <span id="hudDistance" class="hud-distance">300</span>
+            <span class="hud-dist-unit">cm</span>
+          </div>
+          <div class="hud-counters">
+            <span>命中 <strong id="hudHits">0</strong></span>
+            <span class="sep">｜</span>
+            <span>連叫 <strong id="hudCombo">0</strong></span>
+            <span class="sep">｜</span>
+            <span>觀眾 <strong id="hudViewers">1.2K</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 斬擊豆腐風水平刻度尺 -->
+      <div class="hud-ruler" aria-hidden="true">
+        <div id="hudRulerFill" class="hud-ruler-fill"></div>
+        <div class="hud-ruler-ticks"></div>
+        <div id="hudRulerMarker" class="hud-ruler-marker"></div>
+      </div>
+
+      <!-- 右上角極簡操作按鈕 -->
+      <div class="hud-quick-controls">
+        <button id="hudSoundBtn" class="mini-icon-btn" type="button" title="音效開關">🔊</button>
+        <button id="hudPauseBtn" class="mini-icon-btn" type="button" title="暫停">❚❚</button>
+      </div>
+
+      <!-- 底部操作提示 -->
+      <div id="hudHint" class="hud-hint">
+        滑鼠瞄準・點擊或空白鍵開羌 ｜ A / D 或 ← / → 左右閃避
+      </div>
+
+      <!-- 手機觸控控制列 -->
+      <div id="touchControls" class="touch-controls">
+        <button id="touchLeftBtn" class="touch-pad" type="button" aria-label="向左閃避">◀</button>
+        <button id="touchFireBtn" class="touch-fire" type="button" aria-label="開羌射擊">開羌</button>
+        <button id="touchRightBtn" class="touch-pad" type="button" aria-label="向右閃避">▶</button>
+      </div>
+
+      <!-- 準星 -->
+      <div id="crosshair" class="crosshair" aria-hidden="true">
+        <div class="ch-ring"></div>
+        <div class="ch-dot"></div>
+        <div class="ch-tick ch-t"></div>
+        <div class="ch-tick ch-b"></div>
+        <div class="ch-tick ch-l"></div>
+        <div class="ch-tick ch-r"></div>
+      </div>
+    </div>
+
+    <!-- 暫停遮罩 -->
+    <div id="pauseModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+      <div class="modal-card compact">
+        <h2 id="pauseTitle" class="modal-title">師傅，確定要暫停嗎？</h2>
+        <p class="modal-desc">觀眾還在看直播，隨時可以回來繼續開羌。</p>
+        <div class="modal-btn-stack">
+          <button id="resumeBtn" class="primary-cream-btn" type="button">繼續直播</button>
+          <button id="restartFromPauseBtn" class="outline-btn" type="button">重新開始</button>
+          <button id="quitToTitleBtn" class="subtle-link-btn" type="button">返回標題</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 結算畫面（左：山羌館長倒地戰敗CG / 內嵌影片，右：戰績與分享） -->
+    <div id="resultUI" class="result-ui hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+      <div class="result-left" id="resultCgStage">
+        <!-- 戰敗CG圖片動態舞台（勝利與失敗皆顯示倒地CG，徹底移除味噌湯） -->
+        <div id="cgImageWrap" class="cg-image-wrap">
+          <img id="cgImage" class="cg-image" src="assets/boss-down-cg.jpg" alt="山羌館長倒地戰敗CG插圖" />
+          <div class="cg-vignette"></div>
+          <div class="cg-letterbox cg-top"></div>
+          <div class="cg-letterbox cg-bot"></div>
+          <div id="cgTopBadge" class="cg-top-badge hidden">
+            <span class="live-dot"></span>
+            <span id="cgStageTag">戰敗CG 播放中・02:20 AM</span>
+          </div>
+          <div id="cgSubtitleBox" class="cg-subtitle-box hidden">
+            <div id="cgSubtitleText" class="cg-subtitle-text"></div>
+            <div class="cg-progress-bar"><div id="cgProgressFill" class="cg-progress-fill"></div></div>
+          </div>
+        </div>
+
+        <!-- 內嵌 YouTube 影片層（使用者點擊「播放原梗影片」時顯示） -->
+        <div id="cgVideoWrap" class="cg-video-wrap hidden">
+          <iframe
+            id="cgYoutubeFrame"
+            class="cg-youtube-frame"
+            title="照顧我的老婆跟小孩 戰敗CG 影片"
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowfullscreen
+          ></iframe>
+        </div>
+
+        <!-- 底部 CG 播放控制列 -->
+        <div id="cgControlBar" class="cg-control-bar">
+          <button id="cgReplayBtn" class="cg-ctrl-btn" type="button">↻ 重播戰敗CG</button>
+          <button id="cgVoiceBtn" class="cg-ctrl-btn active" type="button">🔊 語音開</button>
+          <button id="cgYoutubeBtn" class="cg-ctrl-btn highlight" type="button">▶ 播放原梗影片</button>
+          <label class="cg-ctrl-btn file-label" title="可選取電腦裡的 .mp3/.wav 語音檔同步播放">
+            🎵 載入語音檔
+            <input id="cgCustomAudioInput" type="file" accept="audio/*" hidden />
+          </label>
+          <a
+            id="cgYoutubeExternal"
+            class="cg-ctrl-link"
+            href="https://youtu.be/YbB35vjUDeo?si=GF_iOyMlD1EJeLOQ"
+            target="_blank"
+            rel="noopener noreferrer"
+          >↗ YouTube</a>
+        </div>
+
+        <audio id="cgCustomAudio" hidden></audio>
+        <div id="resultBadgeCaption" class="result-badge-caption"></div>
+      </div>
+      <div class="result-right">
+        <div class="result-kicker" id="resultKicker">直播結算・惡名昭彰林口館</div>
+        <h2 id="resultTitle" class="result-title">傳承成功</h2>
+        <p id="resultQuote" class="result-quote">「請大家一定要傳承我的精神！RRRRRRR——！」</p>
+
+        <div class="result-stats-grid">
+          <div class="stat-box highlight">
+            <div class="stat-label" id="resMainLabel">剩餘完整度</div>
+            <div class="stat-value"><span id="resPercent">88.4</span><small>%</small></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">命中開羌數</div>
+            <div class="stat-value"><span id="resHits">24</span><small>發</small></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">暴擊弱點</div>
+            <div class="stat-value"><span id="resCrits">8</span><small>次</small></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">最長連叫 RRR</div>
+            <div class="stat-value"><span id="resMaxCombo">12</span><small>連</small></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">最高同時觀看</div>
+            <div class="stat-value"><span id="resViewers">38.4K</span></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">獲得稱號</div>
+            <div class="stat-value title-rank" id="resRank">傳奇羌王</div>
+          </div>
+        </div>
+
+        <div class="name-save-row">
+          <input id="playerNameInput" type="text" maxlength="12" placeholder="輸入你的實況主暱稱（選填）" aria-label="實況主暱稱" />
+          <button id="saveScoreBtn" class="outline-btn small" type="button">登錄排行</button>
+        </div>
+
+        <div class="result-actions">
+          <button id="playAgainBtn" class="primary-cream-btn" type="button">再來一局</button>
+          <div class="result-share-row">
+            <button id="copyLinkBtn" class="outline-btn" type="button">複製挑戰連結</button>
+            <button id="openQrBtn" class="outline-btn" type="button">顯示 QR Code</button>
+            <button id="downloadCardBtn" class="outline-btn" type="button">下載成績卡</button>
+          </div>
+          <button id="backTitleBtn" class="subtle-link-btn" type="button">返回標題畫面</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 分享 & QR Code 視窗 -->
+    <div id="shareModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+      <div class="modal-card share-card-modal">
+        <button class="modal-close" data-close="shareModal" type="button" aria-label="關閉">✕</button>
+        <h2 id="shareTitle" class="modal-title">分享給朋友掃碼開羌</h2>
+        <p class="modal-desc" id="shareSubtitle">掃描 QR Code 或複製連結，朋友打開就能直接看到你的戰帖並開始遊玩。</p>
+
+        <div class="qr-preview-wrap">
+          <div class="qr-frame">
+            <canvas id="qrCanvas" width="240" height="240" aria-label="遊戲分享 QR Code"></canvas>
+          </div>
+          <div class="qr-meta">
+            <div id="qrWarning" class="qr-warning hidden"></div>
+            <label class="field-label" for="shareUrlInput">分享網址（可自行改為公開網址）</label>
+            <div class="url-row">
+              <input id="shareUrlInput" type="text" aria-label="分享網址" />
+              <button id="modalCopyBtn" class="outline-btn small" type="button">複製</button>
+            </div>
+            <div class="qr-btn-row">
+              <button id="downloadQrBtn" class="outline-btn small" type="button">下載 QR 圖片</button>
+              <button id="nativeShareBtn" class="outline-btn small hidden" type="button">系統分享</button>
+            </div>
+            <div class="deploy-tip">
+              <strong>想讓外網朋友也直接掃碼玩？</strong><br />
+              這個資料夾是純靜態網頁，直接拖放到 <em>Netlify Drop</em>、<em>Cloudflare Pages</em> 或推上 <em>GitHub Pages</em>，把網址貼回上方欄位就會立刻產生外網 QR Code！
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 排行榜視窗 -->
+    <div id="rankModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rankTitle">
+      <div class="modal-card">
+        <button class="modal-close" data-close="rankModal" type="button" aria-label="關閉">✕</button>
+        <h2 id="rankTitle" class="modal-title">本機直播排行榜</h2>
+        <div class="rank-tabs">
+          <button class="rank-tab active" data-rank-mode="corridor" type="button">走廊挑戰 300cm</button>
+          <button class="rank-tab" data-rank-mode="arcade" type="button">純開羌 60秒</button>
+        </div>
+        <div id="rankList" class="rank-list"></div>
+      </div>
+    </div>
+
+    <!-- 經典梗圖庫／逐字稿彩蛋 -->
+    <div id="memeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="memeTitle">
+      <div class="modal-card">
+        <button class="modal-close" data-close="memeModal" type="button" aria-label="關閉">✕</button>
+        <h2 id="memeTitle" class="modal-title">山羌經典梗筆記本</h2>
+        <p class="modal-desc">「拿去用，最好是複製到筆記本裡面！」本遊戲收錄的台灣迷因彩蛋：</p>
+        <div class="meme-cards" id="memeCards"></div>
+        <div style="margin-top:16px;text-align:right;">
+          <button id="previewCgBtn" class="outline-btn small" type="button">▶ 預覽館長倒地戰敗CG</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 操作說明 -->
+    <div id="controlsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="controlsTitle">
+      <div class="modal-card compact">
+        <button class="modal-close" data-close="controlsModal" type="button" aria-label="關閉">✕</button>
+        <h2 id="controlsTitle" class="modal-title">操作說明</h2>
+        <ul class="controls-list">
+          <li><strong>瞄準開羌：</strong>滑鼠移動瞄準，左鍵點擊或 <code>Space</code> 發射（手機可點擊或按「開羌」）</li>
+          <li><strong>閃避光線：</strong><code>A / D</code> 或 <code>← / →</code> 左右橫移（手機使用下方 ◀ ▶）</li>
+          <li><strong>弱點暴擊：</strong>打中發光標記【山羌角 ×3】【護臂 ×2】【護膝 ×2】【麥克風打斷施法】</li>
+          <li><strong>光線預兆：</strong>白／紅細光束代表館長即將發出的音波與啞鈴斬擊，趕快閃開！</li>
+          <li><strong>勝負條件：</strong>撐過 300 cm 且手機完整度 ≥ 10% 即「傳承成功」解鎖戰敗CG語音演出；低於 10% 則直接觸發館長倒地畫面！</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 提示 Toast -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="src/qrcode.js"></script>
+  <script src="src/memes.js"></script>
+  <script src="src/audio.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/game.js"></script>
+</body>
+</html>
