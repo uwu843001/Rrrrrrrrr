@@ -192,7 +192,11 @@
           </div>
           <div id="cgSubtitleBox" class="cg-subtitle-box hidden">
             <div id="cgSubtitleText" class="cg-subtitle-text"></div>
-            <div class="cg-progress-bar"><div id="cgProgressFill" class="cg-progress-fill"></div></div>
+            <div class="cg-audio-row">
+              <span id="cgTimeCur" class="cg-time">00:00</span>
+              <input id="cgSeekBar" class="cg-seek-bar" type="range" min="0" max="100" step="0.1" value="0" aria-label="語音進度條" />
+              <span id="cgTimeDur" class="cg-time">08:17</span>
+            </div>
           </div>
         </div>
 
@@ -209,11 +213,12 @@
 
         <!-- 底部 CG 播放控制列 -->
         <div id="cgControlBar" class="cg-control-bar">
-          <button id="cgReplayBtn" class="cg-ctrl-btn" type="button">↻ 重播戰敗CG</button>
-          <button id="cgVoiceBtn" class="cg-ctrl-btn active" type="button">🔊 語音開</button>
-          <button id="cgYoutubeBtn" class="cg-ctrl-btn highlight" type="button">▶ 播放原梗影片</button>
-          <label class="cg-ctrl-btn file-label" title="可選取電腦裡的 .mp3/.wav 語音檔同步播放">
-            🎵 載入語音檔
+          <button id="cgReplayBtn" class="cg-ctrl-btn" type="button">↻ 重播原音CG</button>
+          <button id="cgPauseAudioBtn" class="cg-ctrl-btn" type="button">⏸ 暫停</button>
+          <button id="cgVoiceBtn" class="cg-ctrl-btn active" type="button">🔊 原音開</button>
+          <button id="cgYoutubeBtn" class="cg-ctrl-btn highlight" type="button">▶ 播放影片</button>
+          <label class="cg-ctrl-btn file-label" title="可替換成其他 .mp3/.m4a/.wav 語音檔">
+            🎵 換音檔
             <input id="cgCustomAudioInput" type="file" accept="audio/*" hidden />
           </label>
           <a
@@ -225,7 +230,7 @@
           >↗ YouTube</a>
         </div>
 
-        <audio id="cgCustomAudio" hidden></audio>
+        <audio id="cgCustomAudio" src="assets/guan-voice.m4a" preload="metadata" hidden></audio>
         <div id="resultBadgeCaption" class="result-badge-caption"></div>
       </div>
       <div class="result-right">

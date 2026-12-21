@@ -29,6 +29,8 @@ $mime = @{
   '.jpeg' = 'image/jpeg'
   '.webp' = 'image/webp'
   '.mp3'  = 'audio/mpeg'
+  '.m4a'  = 'audio/mp4'
+  '.mp4'  = 'video/mp4'
   '.wav'  = 'audio/wav'
   '.svg'  = 'image/svg+xml'
   '.json' = 'application/json; charset=utf-8'

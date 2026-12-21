@@ -159,27 +159,30 @@
   const DEFEAT_CG_DURATION = 19000;
   let cgVoiceOn = true;
   let cgTimers = [];
-  let cgProgressTimer = null;
   let cgShowingYoutube = false;
-  let cgCustomAudioUrl = null;
+  let cgCustomAudioUrl = 'assets/guan-voice.m4a'; // 預設使用 Google Drive 下載提取的真實原音檔
+  let cgAudioSeeking = false;
+
+  function formatMmSs(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '00:00';
+    const s = Math.floor(sec);
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
 
   function stopDefeatCg() {
     cgTimers.forEach((id) => clearTimeout(id));
     cgTimers = [];
-    if (cgProgressTimer) {
-      clearInterval(cgProgressTimer);
-      cgProgressTimer = null;
-    }
     Audio.stopDefeatCgBgm();
     const customAudio = $('cgCustomAudio');
     if (customAudio) {
       customAudio.pause();
       customAudio.currentTime = 0;
     }
+    $('cgPauseAudioBtn').textContent = '⏸ 暫停';
     $('cgYoutubeFrame').src = '';
     $('cgVideoWrap').classList.add('hidden');
     $('cgImageWrap').classList.remove('hidden');
-    $('cgYoutubeBtn').textContent = '▶ 播放原梗影片';
+    $('cgYoutubeBtn').textContent = '▶ 播放影片';
     cgShowingYoutube = false;
   }
 
@@ -189,7 +192,8 @@
     const subBox = $('cgSubtitleBox');
     const subText = $('cgSubtitleText');
     const topBadge = $('cgTopBadge');
-    const progressFill = $('cgProgressFill');
+    const seekBar = $('cgSeekBar');
+    const customAudio = $('cgCustomAudio');
 
     cgImg.classList.remove('cg-playing', 'cg-defeat-still');
     void cgImg.offsetWidth;
@@ -197,37 +201,29 @@
     topBadge.classList.remove('hidden');
     subBox.classList.remove('hidden');
     $('resultBadgeCaption').classList.add('hidden');
-    progressFill.style.width = '0%';
+    seekBar.value = '0';
+    $('cgTimeCur').textContent = '00:00';
 
-    if (playAudio) {
-      const customAudio = $('cgCustomAudio');
-      if (cgCustomAudioUrl && customAudio) {
-        customAudio.play().catch(() => {});
+    if (playAudio && cgVoiceOn) {
+      if (customAudio) {
+        if (!customAudio.getAttribute('src')) {
+          customAudio.src = cgCustomAudioUrl;
+        }
+        customAudio.volume = 1.0;
+        customAudio.muted = false;
+        customAudio.play().catch(() => {
+          // 若自動播放受瀏覽器限制，退回提示與內建配樂
+          showToast('請點「↻ 重播原音CG」或「▶ 繼續」播放原音檔');
+        });
       } else {
         Audio.playDefeatCgBgm();
       }
     }
 
-    const startTs = performance.now();
-    cgProgressTimer = setInterval(() => {
-      const pct = Math.min(100, ((performance.now() - startTs) / DEFEAT_CG_DURATION) * 100);
-      progressFill.style.width = `${pct.toFixed(1)}%`;
-      if (pct >= 100) {
-        clearInterval(cgProgressTimer);
-        cgProgressTimer = null;
-      }
-    }, 100);
-
     DEFEAT_CG_SCRIPT.forEach((line) => {
       const id = setTimeout(() => {
         subText.textContent = line.text;
         subText.classList.toggle('scream', !!line.scream);
-        if (!playAudio || cgCustomAudioUrl) return;
-        if (line.scream) {
-          Audio.playScream({ crit: true, combo: 12 });
-        } else {
-          Audio.speakCutsceneLine(line.speak || line.text, cgVoiceOn);
-        }
       }, line.at);
       cgTimers.push(id);
     });
@@ -248,7 +244,7 @@
       $('cgYoutubeFrame').src = '';
       $('cgVideoWrap').classList.add('hidden');
       $('cgImageWrap').classList.remove('hidden');
-      $('cgYoutubeBtn').textContent = '▶ 播放原梗影片';
+      $('cgYoutubeBtn').textContent = '▶ 播放影片';
       cgShowingYoutube = false;
       return;
     }
@@ -256,7 +252,7 @@
     $('cgImageWrap').classList.add('hidden');
     $('cgVideoWrap').classList.remove('hidden');
     $('cgYoutubeFrame').src = `https://www.youtube.com/embed/${DEFEAT_CG_YOUTUBE_ID}?autoplay=1&rel=0`;
-    $('cgYoutubeBtn').textContent = '← 回到戰敗CG';
+    $('cgYoutubeBtn').textContent = '← 回到原音CG';
     cgShowingYoutube = true;
   }
 
@@ -1429,15 +1425,59 @@
     $('challengeBanner').classList.add('hidden');
   });
 
-  // 戰敗CG 控制列按鈕
+  // 戰敗CG 控制列按鈕（綁定真實原音檔 guan-voice.m4a + 進度條）
+  const cgAudioEl = $('cgCustomAudio');
+  const cgSeekEl = $('cgSeekBar');
+
+  if (cgAudioEl) {
+    cgAudioEl.addEventListener('loadedmetadata', () => {
+      $('cgTimeDur').textContent = formatMmSs(cgAudioEl.duration);
+    });
+    cgAudioEl.addEventListener('timeupdate', () => {
+      if (cgAudioSeeking || !Number.isFinite(cgAudioEl.duration) || cgAudioEl.duration <= 0) return;
+      cgSeekEl.value = ((cgAudioEl.currentTime / cgAudioEl.duration) * 100).toFixed(2);
+      $('cgTimeCur').textContent = formatMmSs(cgAudioEl.currentTime);
+    });
+    cgAudioEl.addEventListener('play', () => { $('cgPauseAudioBtn').textContent = '⏸ 暫停'; });
+    cgAudioEl.addEventListener('pause', () => { $('cgPauseAudioBtn').textContent = '▶ 繼續'; });
+  }
+
+  cgSeekEl.addEventListener('input', () => {
+    cgAudioSeeking = true;
+    if (cgAudioEl && Number.isFinite(cgAudioEl.duration) && cgAudioEl.duration > 0) {
+      const target = (Number(cgSeekEl.value) / 100) * cgAudioEl.duration;
+      $('cgTimeCur').textContent = formatMmSs(target);
+    }
+  });
+  cgSeekEl.addEventListener('change', () => {
+    if (cgAudioEl && Number.isFinite(cgAudioEl.duration) && cgAudioEl.duration > 0) {
+      cgAudioEl.currentTime = (Number(cgSeekEl.value) / 100) * cgAudioEl.duration;
+    }
+    cgAudioSeeking = false;
+  });
+
   $('cgReplayBtn').addEventListener('click', () => {
     Audio.unlock();
     startDefeatCgCutscene(true);
   });
+  $('cgPauseAudioBtn').addEventListener('click', () => {
+    if (!cgAudioEl) return;
+    if (cgAudioEl.paused) {
+      cgAudioEl.play().catch(() => {});
+    } else {
+      cgAudioEl.pause();
+    }
+  });
   $('cgVoiceBtn').addEventListener('click', () => {
     cgVoiceOn = !cgVoiceOn;
     $('cgVoiceBtn').classList.toggle('active', cgVoiceOn);
-    $('cgVoiceBtn').textContent = cgVoiceOn ? '🔊 語音開' : '🔇 語音關';
+    $('cgVoiceBtn').textContent = cgVoiceOn ? '🔊 原音開' : '🔇 原音關';
+    if (cgAudioEl) {
+      cgAudioEl.muted = !cgVoiceOn;
+      if (cgVoiceOn && state.screen === 'result' && !cgShowingYoutube) {
+        cgAudioEl.play().catch(() => {});
+      }
+    }
     if (!cgVoiceOn && 'speechSynthesis' in window) {
       try { window.speechSynthesis.cancel(); } catch {}
     }
@@ -1446,10 +1486,9 @@
   $('cgCustomAudioInput').addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    if (cgCustomAudioUrl) URL.revokeObjectURL(cgCustomAudioUrl);
+    if (cgCustomAudioUrl && cgCustomAudioUrl.startsWith('blob:')) URL.revokeObjectURL(cgCustomAudioUrl);
     cgCustomAudioUrl = URL.createObjectURL(file);
-    const customAudio = $('cgCustomAudio');
-    customAudio.src = cgCustomAudioUrl;
+    if (cgAudioEl) cgAudioEl.src = cgCustomAudioUrl;
     showToast(`已載入語音檔：${file.name}`);
     startDefeatCgCutscene(true);
   });
