@@ -70,13 +70,13 @@
 
       <div class="title-bottom-right">
         <p class="title-tagline">
-          距離山羌館長 300 公分。<br />
-          打得到幾發、剩幾％電量撐到終點？
+          山羌館長血條討伐戰！<br />
+          打爆血條、紀錄最快通關時間並搶佔排行。
         </p>
 
         <div class="mode-pills" role="radiogroup" aria-label="遊戲模式">
-          <button class="mode-pill active" data-mode="corridor" type="button">走廊挑戰 300cm</button>
-          <button class="mode-pill" data-mode="arcade" type="button">純開羌 60秒</button>
+          <button class="mode-pill active" data-mode="corridor" type="button">標準討伐 300HP</button>
+          <button class="mode-pill" data-mode="arcade" type="button">狂暴討伐 600HP</button>
         </div>
 
         <button id="startBtn" class="primary-cream-btn" type="button">開始開羌</button>
@@ -114,9 +114,9 @@
 
         <div class="hud-right">
           <div id="hudDistanceWrap" class="hud-distance-wrap">
-            <span class="hud-dist-label">還有</span>
-            <span id="hudDistance" class="hud-distance">300</span>
-            <span class="hud-dist-unit">cm</span>
+            <span class="hud-dist-label">計時</span>
+            <span id="hudDistance" class="hud-distance">0.00</span>
+            <span class="hud-dist-unit">秒</span>
           </div>
           <div class="hud-counters">
             <span>命中 <strong id="hudHits">0</strong></span>
@@ -128,11 +128,15 @@
         </div>
       </div>
 
-      <!-- 斬擊豆腐風水平刻度尺 -->
-      <div class="hud-ruler" aria-hidden="true">
-        <div id="hudRulerFill" class="hud-ruler-fill"></div>
-        <div class="hud-ruler-ticks"></div>
-        <div id="hudRulerMarker" class="hud-ruler-marker"></div>
+      <!-- 館長血條（取代距離刻度尺） -->
+      <div class="boss-hp-wrap" aria-label="山羌館長血條">
+        <div class="boss-hp-header">
+          <span class="boss-hp-name">山羌館長 HP</span>
+          <span id="hudBossHpText" class="boss-hp-text">300 / 300</span>
+        </div>
+        <div class="boss-hp-bar">
+          <div id="hudBossHpFill" class="boss-hp-fill"></div>
+        </div>
       </div>
 
       <!-- 右上角極簡操作按鈕 -->
@@ -200,6 +204,19 @@
           </div>
         </div>
 
+        <!-- 勝利倒地影片播放器 -->
+        <div id="cgVictoryVideoWrap" class="cg-video-wrap hidden">
+          <video
+            id="cgVictoryVideo"
+            class="cg-victory-video"
+            src="assets/victory-video.mp4"
+            poster="assets/boss-down-cg.jpg"
+            controls
+            playsinline
+            preload="metadata"
+          ></video>
+        </div>
+
         <!-- 內嵌 YouTube 影片層（使用者點擊「播放原梗影片」時顯示） -->
         <div id="cgVideoWrap" class="cg-video-wrap hidden">
           <iframe
@@ -213,21 +230,15 @@
 
         <!-- 底部 CG 播放控制列 -->
         <div id="cgControlBar" class="cg-control-bar">
-          <button id="cgReplayBtn" class="cg-ctrl-btn" type="button">↻ 重播原音CG</button>
+          <button id="cgReplayBtn" class="cg-ctrl-btn" type="button">↻ 重播倒地影片</button>
           <button id="cgPauseAudioBtn" class="cg-ctrl-btn" type="button">⏸ 暫停</button>
-          <button id="cgVoiceBtn" class="cg-ctrl-btn active" type="button">🔊 原音開</button>
-          <button id="cgYoutubeBtn" class="cg-ctrl-btn highlight" type="button">▶ 播放影片</button>
+          <button id="cgVoiceBtn" class="cg-ctrl-btn active" type="button">🔊 聲音開</button>
+          <button id="cgToggleCgImgBtn" class="cg-ctrl-btn" type="button">🖼️ 切換CG圖</button>
+          <button id="cgYoutubeBtn" class="cg-ctrl-btn highlight" type="button">▶ YouTube</button>
           <label class="cg-ctrl-btn file-label" title="可替換成其他 .mp3/.m4a/.wav 語音檔">
             🎵 換音檔
             <input id="cgCustomAudioInput" type="file" accept="audio/*" hidden />
           </label>
-          <a
-            id="cgYoutubeExternal"
-            class="cg-ctrl-link"
-            href="https://youtu.be/YbB35vjUDeo?si=GF_iOyMlD1EJeLOQ"
-            target="_blank"
-            rel="noopener noreferrer"
-          >↗ YouTube</a>
         </div>
 
         <audio id="cgCustomAudio" src="assets/guan-voice.m4a" preload="metadata" hidden></audio>
@@ -240,8 +251,12 @@
 
         <div class="result-stats-grid">
           <div class="stat-box highlight">
-            <div class="stat-label" id="resMainLabel">剩餘完整度</div>
-            <div class="stat-value"><span id="resPercent">88.4</span><small>%</small></div>
+            <div class="stat-label" id="resMainLabel">通關時間</div>
+            <div class="stat-value"><span id="resTime">0.00</span><small>秒</small></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">剩餘完整度</div>
+            <div class="stat-value"><span id="resPercent">100.0</span><small>%</small></div>
           </div>
           <div class="stat-box">
             <div class="stat-label">命中開羌數</div>
@@ -254,10 +269,6 @@
           <div class="stat-box">
             <div class="stat-label">最長連叫 RRR</div>
             <div class="stat-value"><span id="resMaxCombo">12</span><small>連</small></div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">最高同時觀看</div>
-            <div class="stat-value"><span id="resViewers">38.4K</span></div>
           </div>
           <div class="stat-box">
             <div class="stat-label">獲得稱號</div>
@@ -317,10 +328,10 @@
     <div id="rankModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rankTitle">
       <div class="modal-card">
         <button class="modal-close" data-close="rankModal" type="button" aria-label="關閉">✕</button>
-        <h2 id="rankTitle" class="modal-title">本機直播排行榜</h2>
+        <h2 id="rankTitle" class="modal-title">最速通關排行榜</h2>
         <div class="rank-tabs">
-          <button class="rank-tab active" data-rank-mode="corridor" type="button">走廊挑戰 300cm</button>
-          <button class="rank-tab" data-rank-mode="arcade" type="button">純開羌 60秒</button>
+          <button class="rank-tab active" data-rank-mode="corridor" type="button">標準討伐 300HP</button>
+          <button class="rank-tab" data-rank-mode="arcade" type="button">狂暴討伐 600HP</button>
         </div>
         <div id="rankList" class="rank-list"></div>
       </div>
@@ -349,7 +360,7 @@
           <li><strong>閃避光線：</strong><code>A / D</code> 或 <code>← / →</code> 左右橫移（手機使用下方 ◀ ▶）</li>
           <li><strong>弱點暴擊：</strong>打中發光標記【山羌角 ×3】【護臂 ×2】【護膝 ×2】【麥克風（清場飛投物）】</li>
           <li><strong>飛投閃避：</strong>飛來的啞鈴與滷肉便當可以左右閃避，也可以直接開槍打落賺加分！</li>
-          <li><strong>勝負條件：</strong>撐過 300 cm 且手機完整度 ≥ 10% 即「傳承成功」解鎖戰敗CG語音演出；低於 10% 則直接觸發館長倒地畫面！</li>
+          <li><strong>勝負條件：</strong>將山羌館長血條打到 0 即勝利，自動播放倒地影片並紀錄通關秒數排行；手機完整度低於 10% 則討伐失敗！</li>
         </ul>
       </div>
     </div>

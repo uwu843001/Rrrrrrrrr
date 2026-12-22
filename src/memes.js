@@ -71,12 +71,11 @@
   ];
 
   const PHASES = [
-    { minDist: 250, name: '階段一・暖身直播', quote: '凌晨 02:20，鏡頭已經對準你了。' },
-    { minDist: 200, name: '階段二・確定要拍嗎', quote: '師傅確定要拍嗎？確定要拍嗎？' },
-    { minDist: 150, name: '階段三・啞鈴飛投', quote: '啞鈴與便當飛過來啦，閃開或直接打落！' },
-    { minDist: 100, name: '階段四・惡名風暴', quote: '彈幕與便當全面暴走！' },
-    { minDist: 50,  name: '階段五・山羌暴走', quote: '全場 RRRRR 音量破表！' },
-    { minDist: 0,   name: '終極階段・最後三槍', quote: '傳承精神的時刻到了！' },
+    { minHpPct: 80, name: '階段一・暖身直播', quote: '凌晨 02:20，館長血條 100% 滿血登場！' },
+    { minHpPct: 60, name: '階段二・確定要拍嗎', quote: '師傅確定要拍嗎？確定要拍嗎？' },
+    { minHpPct: 40, name: '階段三・啞鈴飛投', quote: '啞鈴與便當飛過來啦，閃開或直接打落！' },
+    { minHpPct: 20, name: '階段四・惡名風暴', quote: '館長進入狂暴，便當連發！' },
+    { minHpPct: 0,  name: '終極階段・殘血山羌', quote: '剩最後一點血，補上最後三槍！' },
   ];
 
   const MEME_ARCHIVE = [
@@ -106,28 +105,26 @@
     },
   ];
 
-  function getPhaseByDistance(dist) {
+  function getPhaseByHpPct(hpPct) {
     for (let i = 0; i < PHASES.length; i++) {
-      if (dist >= PHASES[i].minDist) return { index: i, ...PHASES[i] };
+      if (hpPct >= PHASES[i].minHpPct) return { index: i, ...PHASES[i] };
     }
     return { index: PHASES.length - 1, ...PHASES[PHASES.length - 1] };
   }
 
   function computeRank(stats) {
-    if (!stats.survived && stats.mode === 'corridor') return '倒地直播主';
-    const score = stats.percent * 1.4 + stats.hits * 4 + stats.crits * 7 + stats.maxCombo * 3;
+    if (!stats.survived) return '倒地直播主';
+    const t = stats.clearTime || 999;
     if (stats.mode === 'arcade') {
-      if (stats.hits >= 70) return '傳奇羌王';
-      if (stats.hits >= 48) return '林口連發神';
-      if (stats.hits >= 30) return '三羌大師';
-      if (stats.hits >= 16) return '山羌寶寶';
-      return '確定要拍嗎';
+      if (t <= 20) return '光速狂暴羌王';
+      if (t <= 30) return '三羌速殺神';
+      if (t <= 45) return '惡名討伐師';
+      return '山羌寶寶';
     }
-    if (stats.percent >= 92 && stats.hits >= 26) return '傳奇羌王';
-    if (score >= 250) return '惡名直播神';
-    if (score >= 200) return '傳承大師';
-    if (score >= 150) return '三槍算兩槍';
-    if (score >= 100) return '山羌寶寶';
+    if (t <= 10) return '傳奇光速羌王';
+    if (t <= 16) return '惡名速通神';
+    if (t <= 24) return '三羌大師';
+    if (t <= 35) return '山羌寶寶';
     return '確定要拍嗎';
   }
 
@@ -164,6 +161,7 @@
       return {
         n: String(data.n || '神秘網友').slice(0, 12),
         m: data.m === 'arcade' ? 'arcade' : 'corridor',
+        t: Math.max(0.1, Math.min(999, Number(data.t) || 0)),
         p: Math.max(0, Math.min(100, Number(data.p) || 0)),
         h: Math.max(0, Math.min(999, Math.floor(Number(data.h) || 0))),
         r: String(data.r || '山羌寶寶').slice(0, 12),
@@ -181,7 +179,7 @@
     VOICE_LINES,
     PHASES,
     MEME_ARCHIVE,
-    getPhaseByDistance,
+    getPhaseByHpPct,
     computeRank,
     formatViewers,
     encodeChallenge,

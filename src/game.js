@@ -67,12 +67,12 @@
   const hudCombo = $('hudCombo');
   const hudViewers = $('hudViewers');
   const hudLiveTime = $('hudLiveTime');
-  const hudRulerFill = $('hudRulerFill');
-  const hudRulerMarker = $('hudRulerMarker');
+  const hudBossHpText = $('hudBossHpText');
+  const hudBossHpFill = $('hudBossHpFill');
   const hudHint = $('hudHint');
   const crosshair = $('crosshair');
 
-  const STORAGE_KEY = 'guan_muntjac_leaderboard_v1';
+  const STORAGE_KEY = 'guan_muntjac_leaderboard_v2';
   const NAME_KEY = 'guan_muntjac_player_name_v1';
 
   const WEAK_POINTS = ['horn', 'arm', 'knee', 'mic'];
@@ -86,8 +86,9 @@
     runTime: 0,
     scrollOffset: 0,
 
-    distance: 300,
-    arcadeLeft: 60,
+    distance: 220,
+    bossMaxHp: 300,
+    bossHp: 300,
     hp: 100,
     hits: 0,
     crits: 0,
@@ -160,6 +161,7 @@
   let cgVoiceOn = true;
   let cgTimers = [];
   let cgShowingYoutube = false;
+  let cgShowingVideo = false;
   let cgCustomAudioUrl = 'assets/guan-voice.m4a'; // 預設使用 Google Drive 下載提取的真實原音檔
   let cgAudioSeeking = false;
 
@@ -178,12 +180,39 @@
       customAudio.pause();
       customAudio.currentTime = 0;
     }
+    const vicVideo = $('cgVictoryVideo');
+    if (vicVideo) {
+      vicVideo.pause();
+      vicVideo.currentTime = 0;
+    }
     $('cgPauseAudioBtn').textContent = '⏸ 暫停';
     $('cgYoutubeFrame').src = '';
     $('cgVideoWrap').classList.add('hidden');
+    $('cgVictoryVideoWrap').classList.add('hidden');
     $('cgImageWrap').classList.remove('hidden');
-    $('cgYoutubeBtn').textContent = '▶ 播放影片';
+    $('cgYoutubeBtn').textContent = '▶ YouTube';
+    $('cgToggleCgImgBtn').textContent = '🖼️ 切換CG圖';
     cgShowingYoutube = false;
+    cgShowingVideo = false;
+  }
+
+  function startVictoryVideo() {
+    stopDefeatCg();
+    const vicWrap = $('cgVictoryVideoWrap');
+    const vicVideo = $('cgVictoryVideo');
+    $('cgImageWrap').classList.add('hidden');
+    $('cgVideoWrap').classList.add('hidden');
+    vicWrap.classList.remove('hidden');
+    cgShowingVideo = true;
+    $('cgToggleCgImgBtn').textContent = '🎬 回到影片';
+    if (vicVideo) {
+      vicVideo.muted = !cgVoiceOn;
+      vicVideo.volume = 1.0;
+      vicVideo.currentTime = 0;
+      vicVideo.play().catch(() => {
+        showToast('點擊左側影片播放鍵即可觀看倒地影片！');
+      });
+    }
   }
 
   function startDefeatCgCutscene(playAudio = true) {
@@ -244,7 +273,7 @@
       $('cgYoutubeFrame').src = '';
       $('cgVideoWrap').classList.add('hidden');
       $('cgImageWrap').classList.remove('hidden');
-      $('cgYoutubeBtn').textContent = '▶ 播放影片';
+      $('cgYoutubeBtn').textContent = '▶ YouTube';
       cgShowingYoutube = false;
       return;
     }
@@ -252,7 +281,7 @@
     $('cgImageWrap').classList.add('hidden');
     $('cgVideoWrap').classList.remove('hidden');
     $('cgYoutubeFrame').src = `https://www.youtube.com/embed/${DEFEAT_CG_YOUTUBE_ID}?autoplay=1&rel=0`;
-    $('cgYoutubeBtn').textContent = '← 回到原音CG';
+    $('cgYoutubeBtn').textContent = '← 返回';
     cgShowingYoutube = true;
   }
 
@@ -386,8 +415,9 @@
   // =====================================
   function resetRun() {
     state.runTime = 0;
-    state.distance = 300;
-    state.arcadeLeft = 60;
+    state.bossMaxHp = state.mode === 'arcade' ? 600 : 300;
+    state.bossHp = state.bossMaxHp;
+    state.distance = 220;
     state.hp = 100;
     state.hits = 0;
     state.crits = 0;
@@ -451,15 +481,17 @@
   }
 
   function finishGame(survived) {
+    const clearTime = Number(state.runTime.toFixed(2));
     const stats = {
       mode: state.mode,
       survived,
+      clearTime,
       percent: Number(Math.max(0, state.hp).toFixed(1)),
       hits: state.hits,
       crits: state.crits,
       maxCombo: state.maxCombo,
       peakViewers: Math.round(state.peakViewers),
-      distanceLeft: Math.round(state.distance),
+      bossHpLeft: Math.max(0, Math.round(state.bossHp)),
     };
     stats.rank = M.computeRank(stats);
     state.lastResult = stats;
@@ -469,32 +501,47 @@
 
     if (survived) {
       Audio.playVictory();
-      $('resultTitle').textContent = state.mode === 'arcade' ? '狂開結束' : '傳承成功';
-      $('resultKicker').textContent = state.mode === 'arcade'
-        ? '純開羌 60 秒結算・已解鎖館長戰敗CG'
-        : '成功撐完 300 cm・已解鎖館長戰敗CG';
-      $('resultQuote').textContent = '「請大家照顧我的老婆跟小孩，拜託大家！還有我的媽媽……RRRRRRR——！」';
-      $('resultBadgeCaption').textContent = `稱號【${stats.rank}】・館長倒地戰敗CG`;
-      startDefeatCgCutscene(true);
+      $('resultTitle').textContent = '討伐成功';
+      $('resultKicker').textContent = `${state.mode === 'arcade' ? '狂暴討伐 600HP' : '標準討伐 300HP'}・已解鎖倒地影片`;
+      $('resultQuote').textContent = `通關時間 ${clearTime.toFixed(2)} 秒！「請大家照顧我的老婆跟小孩，拜託大家！RRRRRRR——！」`;
+      $('resultBadgeCaption').textContent = `稱號【${stats.rank}】・倒地影片播放中`;
+      startVictoryVideo();
     } else {
       Audio.playDefeat();
       $('resultTitle').textContent = '館長倒地';
-      $('resultKicker').textContent = `於剩餘 ${stats.distanceLeft} cm 處手機摔裂`;
+      $('resultKicker').textContent = `支撐 ${clearTime.toFixed(2)} 秒（館長尚餘 ${stats.bossHpLeft} HP）`;
       $('resultQuote').textContent = '「師傅……確定要拍嗎？如果我這一次不幸關播的話……照顧我的老婆跟小孩……」';
-      $('resultBadgeCaption').textContent = '電量低於 10%・觸發館長倒地結局（可點下方重播戰敗CG或影片）';
+      $('resultBadgeCaption').textContent = '電量低於 10%・討伐失敗（可點下方重播倒地影片或 YouTube）';
       showDefeatStill();
     }
 
-    $('resMainLabel').textContent = state.mode === 'arcade' ? '鏡頭完整度' : '剩餘完整度';
+    $('resMainLabel').textContent = survived ? '通關時間' : '存活時間';
+    $('resTime').textContent = clearTime.toFixed(2);
     $('resPercent').textContent = stats.percent.toFixed(1);
     $('resHits').textContent = String(stats.hits);
     $('resCrits').textContent = String(stats.crits);
     $('resMaxCombo').textContent = String(stats.maxCombo);
-    $('resViewers').textContent = M.formatViewers(stats.peakViewers);
     $('resRank').textContent = stats.rank;
 
     const savedName = localStorage.getItem(NAME_KEY) || '';
     $('playerNameInput').value = savedName;
+  }
+
+  function damageBoss(dmg) {
+    if (!state.playing) return;
+    state.bossHp = Math.max(0, state.bossHp - dmg);
+    const hpPct = (state.bossHp / state.bossMaxHp) * 100;
+    state.distance = 120 + (hpPct / 100) * 150;
+    const phase = M.getPhaseByHpPct(hpPct);
+    if (phase.index !== state.phaseIndex) {
+      state.phaseIndex = phase.index;
+      spawnDanmaku(`【${phase.name}】${phase.quote}`, 'gold');
+      if (phase.index >= 3) Audio.speakMeme('請大家一定要傳承我的精神');
+    }
+    if (state.bossHp <= 0) {
+      updateHUD();
+      finishGame(true);
+    }
   }
 
   // =====================================
@@ -564,8 +611,9 @@
         spawnScreamPop(box.x, box.y - 10, {
           crit: box.target.gold,
           mainText: box.target.gold ? '三羌暴擊RRRR！' : pick(M.SCREAM_VARIANTS),
-          subText: box.target.gold ? '+3 命中' : '命中迷你山羌',
+          subText: box.target.gold ? '-40 HP！' : '-15 HP！',
         });
+        damageBoss(box.target.gold ? 40 : 15);
         hitSomething = true;
         isCrit = box.target.gold;
         break;
@@ -616,6 +664,9 @@
       if (hitWeak || hitBody) {
         hitSomething = true;
         isCrit = hitWeak;
+        const hpDmg = hitWeak
+          ? (state.activeWeak === 'horn' ? 35 : state.activeWeak === 'mic' ? 20 : 25)
+          : 10;
         const dmgBonus = hitWeak ? (state.activeWeak === 'horn' ? 3 : 2) : 1;
         state.hits += dmgBonus;
         if (hitWeak) state.crits++;
@@ -645,12 +696,12 @@
         flashHit(hitWeak ? 'crit' : 'normal');
 
         const sub = interrupted
-          ? '震落全部便當啞鈴！確定要拍嗎？！'
+          ? `震落便當啞鈴！-${hpDmg} HP`
           : hitWeak
-            ? `${spot.label}・${pick(M.HIT_SUBTITLES)}`
+            ? `${spot.label} -${hpDmg} HP`
             : state.combo % 3 === 0
               ? pick(M.HIT_SUBTITLES)
-              : '';
+              : `-${hpDmg} HP`;
 
         spawnScreamPop(screenX, screenY - 12, { crit: hitWeak, subText: sub });
         showHitReactionGif(hitWeak, hitWeak ? `${spot.label}・RRRRR！` : pick(M.SCREAM_VARIANTS));
@@ -668,6 +719,8 @@
         if (state.combo % 6 === 0) {
           Audio.speakMeme(pick(M.VOICE_LINES));
         }
+
+        damageBoss(hpDmg);
       }
     }
 
@@ -752,6 +805,8 @@
 
     if (state.mode === 'corridor' && state.hp < 10) {
       finishGame(false);
+    } else if (state.mode === 'arcade' && state.hp < 10) {
+      finishGame(false);
     }
   }
 
@@ -822,29 +877,8 @@
       state.weakTimer = state.mode === 'arcade' ? 3.2 : 4.2;
     }
 
-    // 推進進度 / 計時
-    if (state.mode === 'corridor') {
-      const speed = 5.0; // 約 60 秒走完 300 cm
-      state.distance = Math.max(0, state.distance - speed * dt);
-      const phase = M.getPhaseByDistance(state.distance);
-      if (phase.index !== state.phaseIndex) {
-        state.phaseIndex = phase.index;
-        spawnDanmaku(`【${phase.name}】${phase.quote}`, 'gold');
-        if (phase.index >= 4) Audio.speakMeme('請大家一定要傳承我的精神');
-      }
-      if (state.distance <= 0) {
-        finishGame(state.hp >= 10);
-        return;
-      }
-    } else {
-      state.arcadeLeft = Math.max(0, state.arcadeLeft - dt);
-      state.phaseIndex = Math.min(5, Math.floor((60 - state.arcadeLeft) / 10));
-      if (state.arcadeLeft <= 0) {
-        finishGame(true);
-        return;
-      }
-
-      // 迷你山羌生成
+    // 狂暴模式額外生成彈出迷你山羌加快節奏
+    if (state.mode === 'arcade') {
       state.miniTimer -= dt;
       if (state.miniTimer <= 0 && state.miniTargets.length < 3) {
         state.miniTargets.push({
@@ -855,7 +889,7 @@
           gold: Math.random() < 0.28,
           seed: Math.random() * 10,
         });
-        state.miniTimer = 0.8 + Math.random() * 0.6;
+        state.miniTimer = 0.85 + Math.random() * 0.6;
       }
     }
 
@@ -943,23 +977,16 @@
     const ss = secTotal % 60;
     hudLiveTime.textContent = `02:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 
-    const phase = M.getPhaseByDistance(state.distance);
-    hudPhase.textContent = state.mode === 'arcade' ? '純開羌・狂暴模式' : phase.name;
+    const hpPct = (state.bossHp / state.bossMaxHp) * 100;
+    const phase = M.getPhaseByHpPct(hpPct);
+    hudPhase.textContent = state.mode === 'arcade' ? `狂暴討伐・${phase.name}` : phase.name;
 
-    if (state.mode === 'arcade') {
-      hudDistanceWrap.querySelector('.hud-dist-label').textContent = '剩餘';
-      hudDistance.textContent = Math.ceil(state.arcadeLeft);
-      hudDistanceWrap.querySelector('.hud-dist-unit').textContent = '秒';
-      const pct = (60 - state.arcadeLeft) / 60;
-      hudRulerMarker.style.left = `${(pct * 100).toFixed(1)}%`;
-    } else {
-      hudDistanceWrap.querySelector('.hud-dist-label').textContent = '還有';
-      hudDistance.textContent = Math.ceil(state.distance);
-      hudDistanceWrap.querySelector('.hud-dist-unit').textContent = 'cm';
-      const pct = (300 - state.distance) / 300;
-      hudRulerMarker.style.left = `${(pct * 100).toFixed(1)}%`;
-    }
-    hudRulerFill.style.width = `${Math.max(0, state.hp)}%`;
+    hudDistanceWrap.querySelector('.hud-dist-label').textContent = '計時';
+    hudDistance.textContent = state.runTime.toFixed(2);
+    hudDistanceWrap.querySelector('.hud-dist-unit').textContent = '秒';
+
+    hudBossHpText.textContent = `${Math.ceil(state.bossHp)} / ${state.bossMaxHp}`;
+    hudBossHpFill.style.width = `${Math.max(0, Math.min(100, hpPct)).toFixed(1)}%`;
   }
 
   let lastTs = performance.now();
@@ -994,6 +1021,7 @@
     const list = board[state.lastResult.mode];
     list.push({
       name,
+      clearTime: state.lastResult.clearTime,
       percent: state.lastResult.percent,
       hits: state.lastResult.hits,
       crits: state.lastResult.crits,
@@ -1001,16 +1029,13 @@
       survived: state.lastResult.survived,
       ts: Date.now(),
     });
-    if (state.lastResult.mode === 'corridor') {
-      list.sort((a, b) => (b.survived - a.survived) || (b.percent - a.percent) || (b.hits - a.hits));
-    } else {
-      list.sort((a, b) => (b.hits - a.hits) || (b.crits - a.crits));
-    }
+    // 優先以成功討伐、最快通關時間排序
+    list.sort((a, b) => (b.survived - a.survived) || (a.clearTime - b.clearTime) || (b.percent - a.percent));
     board[state.lastResult.mode] = list.slice(0, 10);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(board));
     scoreSavedForRun = true;
     $('saveScoreBtn').textContent = '已登錄';
-    showToast(`已登錄到本機排行榜：${name}`);
+    showToast(`已登錄最速通關排行：${name}（${state.lastResult.clearTime.toFixed(2)} 秒）`);
   }
 
   function renderLeaderboard(mode) {
@@ -1021,7 +1046,7 @@
     const list = loadBoard()[mode];
     const el = $('rankList');
     if (!list.length) {
-      el.innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">還沒有紀錄，快來當第一個傳奇羌王！</div>';
+      el.innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">還沒有通關紀錄，快來搶佔第一名最速羌王！</div>';
       return;
     }
     el.innerHTML = list
@@ -1032,8 +1057,8 @@
             <div class="rank-name">${escapeHtml(item.name)}</div>
             <div class="rank-title">${escapeHtml(item.rank)}・暴擊 ${item.crits} 次</div>
           </div>
-          <div class="rank-score">${mode === 'arcade' ? `${item.hits} 發` : `${Number(item.percent).toFixed(1)}%`}</div>
-          <div class="rank-title">${mode === 'arcade' ? `${Number(item.percent).toFixed(0)}% 電量` : `${item.hits} 發`}</div>
+          <div class="rank-score">${item.survived ? `${Number(item.clearTime).toFixed(2)} 秒` : '討伐失敗'}</div>
+          <div class="rank-title">${Number(item.percent).toFixed(1)}% 電量</div>
         </div>
       `)
       .join('');
@@ -1055,6 +1080,7 @@
     const token = M.encodeChallenge({
       n: name,
       m: state.lastResult.mode,
+      t: state.lastResult.clearTime,
       p: state.lastResult.percent,
       h: state.lastResult.hits,
       r: state.lastResult.rank,
@@ -1154,10 +1180,10 @@
 
     // 數據格
     const boxes = [
+      [res.survived ? '通關時間' : '存活時間', `${Number(res.clearTime || 0).toFixed(2)} 秒`],
       ['剩餘完整度', `${res.percent.toFixed(1)}%`],
       ['命中山羌', `${res.hits} 發`],
       ['暴擊弱點', `${res.crits} 次`],
-      ['最長連叫 RRR', `${res.maxCombo} 連`],
     ];
     boxes.forEach(([label, val], idx) => {
       const bx = 58 + (idx % 2) * 265;
@@ -1207,8 +1233,9 @@
     if (!ch) return;
     const banner = $('challengeBanner');
     const text = $('challengeText');
-    const modeLabel = ch.m === 'arcade' ? '純開羌 60秒' : '走廊挑戰';
-    text.textContent = `【${ch.n}】在${modeLabel}打出 ${ch.h} 發 / ${ch.p.toFixed(1)}%（稱號：${ch.r}）！敢不敢超越他？`;
+    const modeLabel = ch.m === 'arcade' ? '狂暴討伐 600HP' : '標準討伐 300HP';
+    const timeText = ch.t ? `只花 ${ch.t.toFixed(2)} 秒` : `打出 ${ch.h} 發`;
+    text.textContent = `【${ch.n}】在${modeLabel}${timeText}（稱號：${ch.r}）！敢不敢來破紀錄？`;
     banner.classList.remove('hidden');
   }
 
@@ -1321,9 +1348,22 @@
 
   $('cgReplayBtn').addEventListener('click', () => {
     Audio.unlock();
-    startDefeatCgCutscene(true);
+    startVictoryVideo();
+  });
+  $('cgToggleCgImgBtn').addEventListener('click', () => {
+    if (cgShowingVideo) {
+      startDefeatCgCutscene(true);
+    } else {
+      startVictoryVideo();
+    }
   });
   $('cgPauseAudioBtn').addEventListener('click', () => {
+    const vicVideo = $('cgVictoryVideo');
+    if (cgShowingVideo && vicVideo) {
+      if (vicVideo.paused) vicVideo.play().catch(() => {});
+      else vicVideo.pause();
+      return;
+    }
     if (!cgAudioEl) return;
     if (cgAudioEl.paused) {
       cgAudioEl.play().catch(() => {});
@@ -1334,10 +1374,12 @@
   $('cgVoiceBtn').addEventListener('click', () => {
     cgVoiceOn = !cgVoiceOn;
     $('cgVoiceBtn').classList.toggle('active', cgVoiceOn);
-    $('cgVoiceBtn').textContent = cgVoiceOn ? '🔊 原音開' : '🔇 原音關';
+    $('cgVoiceBtn').textContent = cgVoiceOn ? '🔊 聲音開' : '🔇 靜音';
+    const vicVideo = $('cgVictoryVideo');
+    if (vicVideo) vicVideo.muted = !cgVoiceOn;
     if (cgAudioEl) {
       cgAudioEl.muted = !cgVoiceOn;
-      if (cgVoiceOn && state.screen === 'result' && !cgShowingYoutube) {
+      if (cgVoiceOn && state.screen === 'result' && !cgShowingYoutube && !cgShowingVideo) {
         cgAudioEl.play().catch(() => {});
       }
     }
@@ -1371,27 +1413,27 @@
     state.lastResult = {
       mode: state.mode,
       survived: true,
+      clearTime: 18.88,
       percent: 100.0,
       hits: 0,
       crits: 0,
       maxCombo: 0,
       peakViewers: 22000,
-      distanceLeft: 0,
-      rank: 'CG 鑑賞模式',
+      rank: '影片鑑賞',
     };
     setScreen('result');
-    $('resultTitle').textContent = '戰敗CG 鑑賞';
-    $('resultKicker').textContent = '照顧我的老婆跟小孩・動態語音演出';
+    $('resultTitle').textContent = '倒地影片鑑賞';
+    $('resultKicker').textContent = '勝利通關後將自動播放此倒地影片';
     $('resultQuote').textContent = '「請大家照顧我的老婆跟小孩，拜託大家！還有我的媽媽……RRRRRRR——！」';
-    $('resultBadgeCaption').textContent = '山羌館長倒地戰敗CG';
-    $('resMainLabel').textContent = '剩餘完整度';
+    $('resultBadgeCaption').textContent = '館長倒地影片';
+    $('resMainLabel').textContent = '通關時間';
+    $('resTime').textContent = '—';
     $('resPercent').textContent = '100.0';
     $('resHits').textContent = '—';
     $('resCrits').textContent = '—';
     $('resMaxCombo').textContent = '—';
-    $('resViewers').textContent = '2.2萬';
-    $('resRank').textContent = 'CG 鑑賞';
-    startDefeatCgCutscene(true);
+    $('resRank').textContent = '影片鑑賞';
+    startVictoryVideo();
   });
   $('controlsBtn').addEventListener('click', () => controlsModal.classList.remove('hidden'));
 
