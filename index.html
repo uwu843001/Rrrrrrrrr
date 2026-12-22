@@ -82,7 +82,7 @@
         <button id="startBtn" class="primary-cream-btn" type="button">開始開羌</button>
 
         <div class="title-sub-actions">
-          <button id="rankBtn" class="subtle-link-btn" type="button">本機排行</button>
+          <button id="rankBtn" class="subtle-link-btn" type="button">線上排行榜</button>
           <button id="memeListBtn" class="subtle-link-btn" type="button">經典梗圖庫</button>
           <button id="controlsBtn" class="subtle-link-btn" type="button">操作說明</button>
         </div>
@@ -324,11 +324,34 @@
       </div>
     </div>
 
-    <!-- 排行榜視窗 -->
+    <!-- 排行榜視窗（支援線上全球榜 + 本機排行） -->
     <div id="rankModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rankTitle">
       <div class="modal-card">
         <button class="modal-close" data-close="rankModal" type="button" aria-label="關閉">✕</button>
         <h2 id="rankTitle" class="modal-title">最速通關排行榜</h2>
+
+        <div class="rank-scope-row">
+          <div class="rank-scope-tabs">
+            <button class="rank-scope-btn active" data-rank-scope="online" type="button">🌐 線上全球榜</button>
+            <button class="rank-scope-btn" data-rank-scope="local" type="button">💻 本機排行</button>
+          </div>
+          <div class="rank-scope-actions">
+            <button id="rankRefreshBtn" class="outline-btn small" type="button">↻ 刷新</button>
+            <button id="rankSetupToggleBtn" class="outline-btn small" type="button">⚙️ 設定</button>
+          </div>
+        </div>
+
+        <div id="rankSetupPanel" class="rank-setup-panel hidden">
+          <div class="field-label">雲端排行榜 API 網址（Google Apps Script / Firebase `.json`）</div>
+          <div class="url-row" style="margin-top:6px;">
+            <input id="onlineEndpointInput" type="text" placeholder="貼上 https://script.google.com/macros/s/.../exec" aria-label="雲端排行榜網址" />
+            <button id="saveEndpointBtn" class="outline-btn small" type="button">儲存連線</button>
+          </div>
+          <p class="deploy-tip" style="margin-top:8px;">
+            <strong>30 秒免費開通全球榜：</strong>打開 <em>script.google.com</em> 新專案 → 貼上專案內的 <code>apps-script-leaderboard.gs</code> → 部署為「網頁應用程式（所有人可存取）」→ 把網址貼到上方（或寫進 <code>src/config.js</code> 推上 GitHub 即全體共用）。
+          </p>
+        </div>
+
         <div class="rank-tabs">
           <button class="rank-tab active" data-rank-mode="corridor" type="button">標準討伐 300HP</button>
           <button class="rank-tab" data-rank-mode="arcade" type="button">狂暴討伐 600HP</button>
@@ -371,6 +394,8 @@
 
   <script src="src/qrcode.js"></script>
   <script src="src/memes.js"></script>
+  <script src="src/config.js"></script>
+  <script src="src/leaderboard.js"></script>
   <script src="src/audio.js"></script>
   <script src="src/renderer.js"></script>
   <script src="src/game.js"></script>

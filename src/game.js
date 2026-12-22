@@ -7,6 +7,7 @@
   const M = window.MEME_DATA;
   const Audio = window.MemeAudio;
   const QR = window.SimpleQR;
+  const CloudRank = window.OnlineLeaderboard;
 
   const $ = (id) => document.getElementById(id);
 
@@ -144,6 +145,7 @@
   const keys = { left: false, right: false };
   let toastTimer = null;
   let currentRankMode = 'corridor';
+  let currentRankScope = 'online'; // online | local
   let scoreSavedForRun = false;
 
   // 戰敗CG 播放狀態與字幕腳本（含語音）
@@ -1013,13 +1015,12 @@
     }
   }
 
-  function saveToBoard() {
+  async function saveToBoard() {
     if (!state.lastResult || scoreSavedForRun) return;
     const name = ($('playerNameInput').value.trim() || '無名山羌').slice(0, 12);
     localStorage.setItem(NAME_KEY, name);
-    const board = loadBoard();
-    const list = board[state.lastResult.mode];
-    list.push({
+    const entry = {
+      mode: state.lastResult.mode,
       name,
       clearTime: state.lastResult.clearTime,
       percent: state.lastResult.percent,
@@ -1028,25 +1029,39 @@
       rank: state.lastResult.rank,
       survived: state.lastResult.survived,
       ts: Date.now(),
-    });
+    };
+
+    const board = loadBoard();
+    const list = board[state.lastResult.mode];
+    list.push(entry);
     // 優先以成功討伐、最快通關時間排序
     list.sort((a, b) => (b.survived - a.survived) || (a.clearTime - b.clearTime) || (b.percent - a.percent));
     board[state.lastResult.mode] = list.slice(0, 10);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(board));
     scoreSavedForRun = true;
+    $('saveScoreBtn').textContent = '上傳中…';
+
+    if (CloudRank && CloudRank.isConfigured()) {
+      try {
+        await CloudRank.submitOnline(entry);
+        $('saveScoreBtn').textContent = '已登錄';
+        showToast(`已登錄本機＋線上全球榜：${name}（${entry.clearTime.toFixed(2)} 秒）`);
+        return;
+      } catch (err) {
+        $('saveScoreBtn').textContent = '已存本機';
+        showToast(`本機已存，線上同步失敗：${err.message}`);
+        return;
+      }
+    }
+
     $('saveScoreBtn').textContent = '已登錄';
-    showToast(`已登錄最速通關排行：${name}（${state.lastResult.clearTime.toFixed(2)} 秒）`);
+    showToast(`已登錄本機排行：${name}（${entry.clearTime.toFixed(2)} 秒）`);
   }
 
-  function renderLeaderboard(mode) {
-    currentRankMode = mode;
-    document.querySelectorAll('.rank-tab').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.rankMode === mode);
-    });
-    const list = loadBoard()[mode];
+  function renderRankRows(list, emptyMsg) {
     const el = $('rankList');
     if (!list.length) {
-      el.innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">還沒有通關紀錄，快來搶佔第一名最速羌王！</div>';
+      el.innerHTML = `<div class="modal-desc" style="text-align:center;padding:24px 0;">${emptyMsg}</div>`;
       return;
     }
     el.innerHTML = list
@@ -1062,6 +1077,38 @@
         </div>
       `)
       .join('');
+  }
+
+  async function renderLeaderboard(mode, scope = currentRankScope) {
+    currentRankMode = mode;
+    currentRankScope = scope;
+    document.querySelectorAll('.rank-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.rankMode === mode);
+    });
+    document.querySelectorAll('.rank-scope-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.rankScope === scope);
+    });
+
+    if (scope === 'local') {
+      $('rankSetupPanel').classList.add('hidden');
+      renderRankRows(loadBoard()[mode], '還沒有本機通關紀錄，快來搶佔第一名！');
+      return;
+    }
+
+    if (!CloudRank || !CloudRank.isConfigured()) {
+      $('rankSetupPanel').classList.remove('hidden');
+      $('onlineEndpointInput').value = '';
+      renderRankRows([], '尚未設定雲端排行榜 API，請依上方 30 秒教學貼上網址即可啟用全球榜（或先切到「💻 本機排行」）。');
+      return;
+    }
+
+    $('rankList').innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">正在載入線上全球排行榜…</div>';
+    try {
+      const res = await CloudRank.fetchOnline();
+      renderRankRows(res[mode] || [], '線上排行榜目前還沒有紀錄，快來搶下世界第一！');
+    } catch (err) {
+      renderRankRows([], `無法讀取線上排行榜（${escapeHtml(err.message)}），請檢查連線網址或切換「💻 本機排行」。`);
+    }
   }
 
   function escapeHtml(s) {
@@ -1400,11 +1447,27 @@
 
   // 視窗開啟/關閉
   $('rankBtn').addEventListener('click', () => {
-    renderLeaderboard(state.mode);
+    $('onlineEndpointInput').value = CloudRank ? CloudRank.getConfig().endpoint : '';
+    renderLeaderboard(state.mode, currentRankScope);
     rankModal.classList.remove('hidden');
   });
   document.querySelectorAll('.rank-tab').forEach((btn) => {
-    btn.addEventListener('click', () => renderLeaderboard(btn.dataset.rankMode));
+    btn.addEventListener('click', () => renderLeaderboard(btn.dataset.rankMode, currentRankScope));
+  });
+  document.querySelectorAll('.rank-scope-btn').forEach((btn) => {
+    btn.addEventListener('click', () => renderLeaderboard(currentRankMode, btn.dataset.rankScope));
+  });
+  $('rankRefreshBtn').addEventListener('click', () => renderLeaderboard(currentRankMode, currentRankScope));
+  $('rankSetupToggleBtn').addEventListener('click', () => {
+    $('onlineEndpointInput').value = CloudRank ? CloudRank.getConfig().endpoint : '';
+    $('rankSetupPanel').classList.toggle('hidden');
+  });
+  $('saveEndpointBtn').addEventListener('click', () => {
+    if (!CloudRank) return;
+    CloudRank.setCustomEndpoint($('onlineEndpointInput').value);
+    $('rankSetupPanel').classList.add('hidden');
+    showToast('已更新雲端排行榜連線設定！');
+    renderLeaderboard(currentRankMode, 'online');
   });
   $('memeListBtn').addEventListener('click', () => memeModal.classList.remove('hidden'));
   $('previewCgBtn').addEventListener('click', () => {

@@ -1374,6 +1374,44 @@ input[type="text"]:focus {
 }
 
 /* 排行榜 */
+.rank-scope-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.rank-scope-tabs,
+.rank-scope-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rank-scope-btn {
+  padding: 7px 14px;
+  background: rgba(244, 239, 230, 0.05);
+  border: 1px solid rgba(244, 239, 230, 0.25);
+  color: var(--cream-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.rank-scope-btn.active {
+  background: rgba(224, 60, 60, 0.24);
+  border-color: rgba(255, 118, 96, 0.8);
+  color: #fff;
+  font-weight: 700;
+}
+
+.rank-setup-panel {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: rgba(244, 239, 230, 0.04);
+  border: 1px solid rgba(230, 164, 82, 0.35);
+}
+
 .rank-tabs {
   display: flex;
   gap: 8px;
