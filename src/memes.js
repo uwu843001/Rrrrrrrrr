@@ -148,7 +148,8 @@
   }
 
   function decodeChallenge(token) {
-    if (!token) return null;
+    if (!token || typeof token !== 'string' || token.length > 512) return null;
+    if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
     try {
       let b64 = token.replace(/-/g, '+').replace(/_/g, '/');
       while (b64.length % 4) b64 += '=';
@@ -158,13 +159,15 @@
       const json = new TextDecoder().decode(bytes);
       const data = JSON.parse(json);
       if (typeof data !== 'object' || data === null) return null;
+      const cleanStr = (v, fallback) =>
+        String(v || fallback).replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 12) || fallback;
       return {
-        n: String(data.n || '神秘網友').slice(0, 12),
+        n: cleanStr(data.n, '神秘網友'),
         m: data.m === 'arcade' ? 'arcade' : 'corridor',
         t: Math.max(0.1, Math.min(999, Number(data.t) || 0)),
         p: Math.max(0, Math.min(100, Number(data.p) || 0)),
         h: Math.max(0, Math.min(999, Math.floor(Number(data.h) || 0))),
-        r: String(data.r || '山羌寶寶').slice(0, 12),
+        r: cleanStr(data.r, '山羌寶寶'),
       };
     } catch {
       return null;

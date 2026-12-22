@@ -282,7 +282,7 @@
     stopDefeatCg();
     $('cgImageWrap').classList.add('hidden');
     $('cgVideoWrap').classList.remove('hidden');
-    $('cgYoutubeFrame').src = `https://www.youtube.com/embed/${DEFEAT_CG_YOUTUBE_ID}?autoplay=1&rel=0`;
+    $('cgYoutubeFrame').src = `https://www.youtube-nocookie.com/embed/${DEFEAT_CG_YOUTUBE_ID}?autoplay=1&rel=0`;
     $('cgYoutubeBtn').textContent = '← 返回';
     cgShowingYoutube = true;
   }
@@ -375,7 +375,13 @@
 
     const main = options.mainText || pick(M.SCREAM_VARIANTS);
     const sub = options.subText || '';
-    el.innerHTML = `${main}${sub ? `<span class="scream-sub">${sub}</span>` : ''}`;
+    el.textContent = main;
+    if (sub) {
+      const subSpan = document.createElement('span');
+      subSpan.className = 'scream-sub';
+      subSpan.textContent = sub;
+      el.appendChild(subSpan);
+    }
     screamLayer.appendChild(el);
     setTimeout(() => el.remove(), 980);
   }
@@ -415,8 +421,16 @@
   // =====================================
   // 開始／結束／重置
   // =====================================
+  function makeRunId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return window.crypto.randomUUID();
+    }
+    return `r-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
   function resetRun() {
     state.runTime = 0;
+    state.runId = makeRunId();
     state.bossMaxHp = state.mode === 'arcade' ? 600 : 300;
     state.bossHp = state.bossMaxHp;
     state.distance = 220;
@@ -488,6 +502,8 @@
       mode: state.mode,
       survived,
       clearTime,
+      runId: state.runId || makeRunId(),
+      isPreview: false,
       percent: Number(Math.max(0, state.hp).toFixed(1)),
       hits: state.hits,
       crits: state.crits,
@@ -527,6 +543,8 @@
 
     const savedName = localStorage.getItem(NAME_KEY) || '';
     $('playerNameInput').value = savedName;
+    $('saveScoreBtn').disabled = false;
+    $('saveScoreBtn').textContent = '登錄排行';
   }
 
   function damageBoss(dmg) {
@@ -1017,10 +1035,20 @@
 
   async function saveToBoard() {
     if (!state.lastResult || scoreSavedForRun) return;
-    const name = ($('playerNameInput').value.trim() || '無名山羌').slice(0, 12);
+    if (state.lastResult.isPreview) {
+      showToast('鑑賞模式不可登錄排行榜，請實際通關挑戰！');
+      return;
+    }
+    scoreSavedForRun = true;
+    const btn = $('saveScoreBtn');
+    btn.disabled = true;
+    btn.textContent = '上傳中…';
+
+    const name = ($('playerNameInput').value.replace(/[\u0000-\u001F\u007F<>"'&]/g, '').trim() || '無名山羌').slice(0, 12);
     localStorage.setItem(NAME_KEY, name);
     const entry = {
       mode: state.lastResult.mode,
+      runId: state.lastResult.runId || makeRunId(),
       name,
       clearTime: state.lastResult.clearTime,
       percent: state.lastResult.percent,
@@ -1038,45 +1066,76 @@
     list.sort((a, b) => (b.survived - a.survived) || (a.clearTime - b.clearTime) || (b.percent - a.percent));
     board[state.lastResult.mode] = list.slice(0, 10);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(board));
-    scoreSavedForRun = true;
-    $('saveScoreBtn').textContent = '上傳中…';
 
     if (CloudRank && CloudRank.isConfigured()) {
       try {
         await CloudRank.submitOnline(entry);
-        $('saveScoreBtn').textContent = '已登錄';
+        btn.textContent = '已登錄';
         showToast(`已登錄本機＋線上全球榜：${name}（${entry.clearTime.toFixed(2)} 秒）`);
         return;
       } catch (err) {
-        $('saveScoreBtn').textContent = '已存本機';
+        btn.textContent = '已存本機';
         showToast(`本機已存，線上同步失敗：${err.message}`);
         return;
       }
     }
 
-    $('saveScoreBtn').textContent = '已登錄';
+    btn.textContent = '已登錄';
     showToast(`已登錄本機排行：${name}（${entry.clearTime.toFixed(2)} 秒）`);
+  }
+
+  function renderRankNotice(msg) {
+    const el = $('rankList');
+    el.textContent = '';
+    const notice = document.createElement('div');
+    notice.className = 'modal-desc';
+    notice.style.textAlign = 'center';
+    notice.style.padding = '24px 0';
+    notice.textContent = msg;
+    el.appendChild(notice);
   }
 
   function renderRankRows(list, emptyMsg) {
     const el = $('rankList');
     if (!list.length) {
-      el.innerHTML = `<div class="modal-desc" style="text-align:center;padding:24px 0;">${emptyMsg}</div>`;
+      renderRankNotice(emptyMsg);
       return;
     }
-    el.innerHTML = list
-      .map((item, i) => `
-        <div class="rank-row">
-          <div class="rank-pos">${i + 1}</div>
-          <div>
-            <div class="rank-name">${escapeHtml(item.name)}</div>
-            <div class="rank-title">${escapeHtml(item.rank)}・暴擊 ${item.crits} 次</div>
-          </div>
-          <div class="rank-score">${item.survived ? `${Number(item.clearTime).toFixed(2)} 秒` : '討伐失敗'}</div>
-          <div class="rank-title">${Number(item.percent).toFixed(1)}% 電量</div>
-        </div>
-      `)
-      .join('');
+    el.textContent = '';
+    const frag = document.createDocumentFragment();
+    list.forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = 'rank-row';
+
+      const pos = document.createElement('div');
+      pos.className = 'rank-pos';
+      pos.textContent = String(i + 1);
+
+      const info = document.createElement('div');
+      const nameEl = document.createElement('div');
+      nameEl.className = 'rank-name';
+      nameEl.textContent = String(item.name || '無名山羌');
+      const titleEl = document.createElement('div');
+      titleEl.className = 'rank-title';
+      titleEl.textContent = `${String(item.rank || '山羌寶寶')}・暴擊 ${Number(item.crits) || 0} 次`;
+      info.appendChild(nameEl);
+      info.appendChild(titleEl);
+
+      const scoreEl = document.createElement('div');
+      scoreEl.className = 'rank-score';
+      scoreEl.textContent = item.survived ? `${Number(item.clearTime).toFixed(2)} 秒` : '討伐失敗';
+
+      const pctEl = document.createElement('div');
+      pctEl.className = 'rank-title';
+      pctEl.textContent = `${Number(item.percent).toFixed(1)}% 電量`;
+
+      row.appendChild(pos);
+      row.appendChild(info);
+      row.appendChild(scoreEl);
+      row.appendChild(pctEl);
+      frag.appendChild(row);
+    });
+    el.appendChild(frag);
   }
 
   async function renderLeaderboard(mode, scope = currentRankScope) {
@@ -1102,12 +1161,12 @@
       return;
     }
 
-    $('rankList').innerHTML = '<div class="modal-desc" style="text-align:center;padding:24px 0;">正在載入線上全球排行榜…</div>';
+    renderRankNotice('正在載入線上全球排行榜…');
     try {
       const res = await CloudRank.fetchOnline();
       renderRankRows(res[mode] || [], '線上排行榜目前還沒有紀錄，快來搶下世界第一！');
     } catch (err) {
-      renderRankRows([], `無法讀取線上排行榜（${escapeHtml(err.message)}），請檢查連線網址或切換「💻 本機排行」。`);
+      renderRankRows([], `無法讀取線上排行榜（${err.message}），請檢查連線網址或切換「💻 本機排行」。`);
     }
   }
 
@@ -1137,10 +1196,18 @@
 
   function renderQR(url) {
     const warn = $('qrWarning');
-    if (url.startsWith('file://')) {
+    const trimmed = String(url || '').trim();
+    if (/^\s*(javascript|data|vbscript):/i.test(trimmed)) {
+      warn.classList.remove('hidden');
+      warn.textContent = '基於安全考量，不允許將危險協定（javascript: / data: / vbscript:）編碼成 QR Code。';
+      const c = $('qrCanvas');
+      c.getContext('2d').clearRect(0, 0, c.width, c.height);
+      return;
+    }
+    if (trimmed.startsWith('file://')) {
       warn.classList.remove('hidden');
       warn.textContent = '目前是用本機檔案 (file://) 開啟，手機掃描無法直接開啟本機路徑。建議把這個資料夾上傳到 Netlify Drop / GitHub Pages，或用區域網路伺服器開啟，再把網址貼在下方即時產生 QR Code！';
-    } else if (/localhost|127\.0\.0\.1/.test(url)) {
+    } else if (/localhost|127\.0\.0\.1/.test(trimmed)) {
       warn.classList.remove('hidden');
       warn.textContent = '目前網址為 localhost，只限這台電腦自己開啟。要讓同 Wi-Fi 的手機掃碼，請把 localhost 換成這台電腦的區網 IP（例如 http://192.168.1.x:8080/），或部署成公開網址！';
     } else {
@@ -1148,7 +1215,7 @@
     }
 
     try {
-      QR.renderToCanvas($('qrCanvas'), url, { size: 224, margin: 4 });
+      QR.renderToCanvas($('qrCanvas'), trimmed, { size: 224, margin: 4 });
     } catch (e) {
       warn.classList.remove('hidden');
       warn.textContent = `網址過長無法產生 QR Code：${e.message}`;
@@ -1286,14 +1353,23 @@
     banner.classList.remove('hidden');
   }
 
-  // 渲染經典梗圖庫卡片
+  // 渲染經典梗圖庫卡片（使用安全 DOM 建立，避免 innerHTML）
   function initMemeArchive() {
-    $('memeCards').innerHTML = M.MEME_ARCHIVE.map((item) => `
-      <div class="meme-item">
-        <h3>${escapeHtml(item.title)}</h3>
-        <p>${escapeHtml(item.body)}</p>
-      </div>
-    `).join('');
+    const container = $('memeCards');
+    container.textContent = '';
+    const frag = document.createDocumentFragment();
+    M.MEME_ARCHIVE.forEach((item) => {
+      const card = document.createElement('div');
+      card.className = 'meme-item';
+      const h3 = document.createElement('h3');
+      h3.textContent = item.title;
+      const p = document.createElement('p');
+      p.textContent = item.body;
+      card.appendChild(h3);
+      card.appendChild(p);
+      frag.appendChild(card);
+    });
+    container.appendChild(frag);
   }
 
   // =====================================
@@ -1464,7 +1540,12 @@
   });
   $('saveEndpointBtn').addEventListener('click', () => {
     if (!CloudRank) return;
-    CloudRank.setCustomEndpoint($('onlineEndpointInput').value);
+    try {
+      CloudRank.setCustomEndpoint($('onlineEndpointInput').value);
+    } catch (err) {
+      showToast(err.message, 3200);
+      return;
+    }
     $('rankSetupPanel').classList.add('hidden');
     showToast('已更新雲端排行榜連線設定！');
     renderLeaderboard(currentRankMode, 'online');
@@ -1476,6 +1557,7 @@
     state.lastResult = {
       mode: state.mode,
       survived: true,
+      isPreview: true,
       clearTime: 18.88,
       percent: 100.0,
       hits: 0,
@@ -1496,6 +1578,8 @@
     $('resCrits').textContent = '—';
     $('resMaxCombo').textContent = '—';
     $('resRank').textContent = '影片鑑賞';
+    $('saveScoreBtn').disabled = true;
+    $('saveScoreBtn').textContent = '鑑賞不可登錄';
     startVictoryVideo();
   });
   $('controlsBtn').addEventListener('click', () => controlsModal.classList.remove('hidden'));

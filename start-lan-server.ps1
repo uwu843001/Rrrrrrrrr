@@ -1,7 +1,9 @@
 ﻿# 零安裝本機／區網靜態伺服器（供同 Wi-Fi 手機掃描 QR Code 遊玩）
+# 已強化路徑遍歷防護、隱藏檔與腳本檔封鎖、安全回應標頭
 param([int]$Port = 8080)
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$rootFull = [System.IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
 $ip = (Get-NetIPAddress -AddressFamily IPv4 |
   Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.IPAddress -notlike '169.254.*' } |
   Select-Object -First 1 -ExpandProperty IPAddress)
@@ -49,14 +51,53 @@ Start-Process "http://${ip}:$Port/" -ErrorAction SilentlyContinue
 try {
   while ($listener.IsListening) {
     $ctx = $listener.GetContext()
-    $reqPath = $ctx.Request.Url.AbsolutePath.TrimStart('/')
-    if ([string]::IsNullOrWhiteSpace($reqPath)) { $reqPath = 'index.html' }
-    $filePath = Join-Path $root ($reqPath -replace '/', '\')
+    $ctx.Response.AddHeader('X-Content-Type-Options', 'nosniff')
+    $ctx.Response.AddHeader('X-Frame-Options', 'DENY')
+    $ctx.Response.AddHeader('Referrer-Policy', 'no-referrer')
 
-    if ((Test-Path $filePath -PathType Leaf) -and $filePath.StartsWith($root)) {
-      $ext = [System.IO.Path]::GetExtension($filePath).ToLower()
-      $ctx.Response.ContentType = if ($mime.ContainsKey($ext)) { $mime[$ext] } else { 'application/octet-stream' }
-      $bytes = [System.IO.File]::ReadAllBytes($filePath)
+    $rawPath = $ctx.Request.Url.AbsolutePath
+    try {
+      $decodedPath = [Uri]::UnescapeDataString($rawPath)
+    } catch {
+      $decodedPath = ''
+    }
+
+    $reqPath = $decodedPath.TrimStart('/')
+    if ([string]::IsNullOrWhiteSpace($reqPath)) { $reqPath = 'index.html' }
+
+    # 拒絕任何以 '.' 開頭的路徑段（封鎖 .git、.gitignore、.nojekyll、..）
+    $segments = $reqPath -split '[/\\]'
+    $hasHiddenOrTraversal = $false
+    foreach ($seg in $segments) {
+      if ($seg.StartsWith('.')) {
+        $hasHiddenOrTraversal = $true
+        break
+      }
+    }
+
+    $allowed = $false
+    $fullPath = ''
+    $ext = ''
+    if (-not $hasHiddenOrTraversal -and -not [string]::IsNullOrEmpty($decodedPath)) {
+      try {
+        $candidate = [System.IO.Path]::GetFullPath((Join-Path $root ($reqPath -replace '/', '\')))
+        $ext = [System.IO.Path]::GetExtension($candidate).ToLower()
+        if (
+          $candidate.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase) -and
+          $mime.ContainsKey($ext) -and
+          (Test-Path $candidate -PathType Leaf)
+        ) {
+          $fullPath = $candidate
+          $allowed = $true
+        }
+      } catch {
+        $allowed = $false
+      }
+    }
+
+    if ($allowed) {
+      $ctx.Response.ContentType = $mime[$ext]
+      $bytes = [System.IO.File]::ReadAllBytes($fullPath)
       $ctx.Response.ContentLength64 = $bytes.Length
       try {
         $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
@@ -64,7 +105,9 @@ try {
     } else {
       $ctx.Response.StatusCode = 404
       $msg = [System.Text.Encoding]::UTF8.GetBytes('404 Not Found')
-      $ctx.Response.OutputStream.Write($msg, 0, $msg.Length)
+      try {
+        $ctx.Response.OutputStream.Write($msg, 0, $msg.Length)
+      } catch {}
     }
     try { $ctx.Response.Close() } catch {}
   }
