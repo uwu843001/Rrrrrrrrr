@@ -8,12 +8,24 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self';" />
   <title>開館長山羌 — 深夜林口三公尺</title>
   <meta name="description" content="第一人稱惡搞迷因射擊閃避遊戲！距離山羌館長 300 公分，你能開出幾發三羌、剩幾％電量撐到終點？" />
-  <link rel="stylesheet" href="styles.css?v=20261228" />
+  <link rel="stylesheet" href="styles.css?v=20261228b" />
 </head>
 <body>
   <div id="app" class="state-title">
-    <!-- 主遊戲畫布 -->
+    <!-- 主遊戲背景畫布（走廊與陰影光暈） -->
     <canvas id="gameCanvas" aria-label="開館長山羌 遊戲畫面"></canvas>
+
+    <!-- 中央 Boss 原生動態 GIF 疊層（跟隨 3D 透視同步定位） -->
+    <div id="bossSpriteLayer" class="boss-sprite-layer" aria-hidden="true">
+      <div id="bossSpriteCard" class="boss-sprite-card">
+        <img id="bossIdleSprite" class="boss-gif idle" src="assets/boss-idle.gif" alt="山羌館長待機動畫" />
+        <img id="bossHitSprite" class="boss-gif hit" src="assets/boss-hit.gif" alt="山羌館長受擊動畫" />
+        <div class="boss-flash"></div>
+      </div>
+    </div>
+
+    <!-- 前景特效畫布（弱點準星、便當啞鈴、彈道粒子與第一人稱武器） -->
+    <canvas id="fxCanvas" class="fx-canvas" aria-hidden="true"></canvas>
 
     <!-- 鏡頭碎裂與受擊暗角疊層 -->
     <svg id="crackOverlay" class="crack-overlay" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -373,10 +385,10 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="src/qrcode.js?v=20261228"></script>
-  <script src="src/memes.js?v=20261228"></script>
-  <script src="src/audio.js?v=20261228"></script>
-  <script src="src/renderer.js?v=20261228"></script>
-  <script src="src/game.js?v=20261228"></script>
+  <script src="src/qrcode.js?v=20261228b"></script>
+  <script src="src/memes.js?v=20261228b"></script>
+  <script src="src/audio.js?v=20261228b"></script>
+  <script src="src/renderer.js?v=20261228b"></script>
+  <script src="src/game.js?v=20261228b"></script>
 </body>
 </html>

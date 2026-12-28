@@ -12,10 +12,10 @@
       this.width = 1280;
       this.height = 720;
       this.dpr = 1;
-      this.bossIdleImg = new Image();
-      this.bossIdleImg.src = 'assets/boss-idle.jpg';
-      this.bossHitImg = new Image();
-      this.bossHitImg.src = 'assets/boss-hit.png';
+      this.fxCanvas = document.getElementById('fxCanvas');
+      this.fxCtx = this.fxCanvas ? this.fxCanvas.getContext('2d') : this.ctx;
+      this.bossLayer = document.getElementById('bossSpriteLayer');
+      this.bossCard = document.getElementById('bossSpriteCard');
       this.resize();
       window.addEventListener('resize', () => this.resize());
     }
@@ -28,6 +28,11 @@
       this.canvas.width = Math.round(this.width * this.dpr);
       this.canvas.height = Math.round(this.height * this.dpr);
       this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (this.fxCanvas) {
+        this.fxCanvas.width = Math.round(this.width * this.dpr);
+        this.fxCanvas.height = Math.round(this.height * this.dpr);
+        this.fxCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      }
     }
 
     // 簡易 3D 透視投影（x: 左右, y: 上下, z: 深度距離 > 0）
@@ -42,9 +47,14 @@
 
     render(state) {
       const ctx = this.ctx;
+      const fxCtx = this.fxCtx || ctx;
       const w = this.width;
       const h = this.height;
       const t = state.time;
+
+      if (fxCtx !== ctx) {
+        fxCtx.clearRect(0, 0, w, h);
+      }
 
       // 攝影機（玩家左右閃避 + 呼吸起伏 + 震動）
       const cam = {
@@ -68,28 +78,28 @@
         ? 3.15
         : 1.55 + (state.distance / 300) * 3.1;
 
-      // 1. 走廊地板、牆壁、天花板、霓虹招牌
+      // 1. 走廊地板、牆壁、天花板、霓虹招牌（背景畫布）
       this.drawCorridor(ctx, cam, zDist, t, state);
 
-      // 2. 山羌館長 Boss（回傳各弱點精準螢幕座標供射擊判定）
-      const bossBounds = this.drawBoss(ctx, cam, zDist, t, state);
+      // 2. 山羌館長 Boss（陰影光暈畫在背景，GIF 由 DOM 疊層原生播放，弱點圈畫在前景）
+      const bossBounds = this.drawBoss(ctx, fxCtx, cam, zDist, t, state);
 
-      // 3. 純開羌模式的彈出小山羌
-      const miniHitboxes = this.drawMiniTargets(ctx, cam, t, state);
+      // 3. 純開羌模式的彈出小山羌（前景畫布）
+      const miniHitboxes = this.drawMiniTargets(fxCtx, cam, t, state);
 
-      // 4. 飛行中的啞鈴／乳清罐／便當障礙物
-      this.drawProjectiles(ctx, cam, t, state);
+      // 4. 飛行中的啞鈴／乳清罐／便當障礙物（前景畫布）
+      this.drawProjectiles(fxCtx, cam, t, state);
 
       // 5. 彈道與粒子特效（星星、泡泡、彩紙、彈殼）
-      this.drawTracers(ctx, state);
-      this.drawParticles(ctx, state);
+      this.drawTracers(fxCtx, state);
+      this.drawParticles(fxCtx, state);
 
-      // 8. 空氣蒸氣與暗角氛圍
-      this.drawAtmosphere(ctx, w, h, t, state);
+      // 6. 空氣蒸氣與暗角氛圍
+      this.drawAtmosphere(fxCtx, w, h, t, state);
 
-      // 9. 第一人稱視角（左手直播手機 + 右手傑里柯 941）
+      // 7. 第一人稱視角（左手直播手機 + 右手傑里柯 941）
       if (state.playing || state.showViewmodel) {
-        this.drawViewmodel(ctx, w, h, t, state);
+        this.drawViewmodel(fxCtx, w, h, t, state);
       }
 
       return { bossBounds, miniHitboxes };
@@ -323,7 +333,7 @@
       }
     }
 
-    drawBoss(ctx, cam, zDist, t, state) {
+    drawBoss(ctx, fxCtx, cam, zDist, t, state) {
       const bx = state.bossX || 0;
       const hitTimer = state.bossHitTimer || 0;
       const isHit = hitTimer > 0;
@@ -339,7 +349,7 @@
       const bottomOffset = s * 0.14;
       const radius = Math.max(8, s * 0.08);
 
-      // 腳下陰影
+      // 腳下陰影（背景畫布）
       ctx.save();
       ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
       ctx.beginPath();
@@ -352,85 +362,37 @@
       const tilt = isHit ? Math.sin(hitTimer * 45) * 0.16 : Math.sin(t * 5.2) * 0.045;
       const cx = foot.x + recoil * s * 0.7;
       const baseY = foot.y - bob * s * 0.6;
-      const frameCenterY = -bottomOffset - imgH * 0.5;
+      const frameCenterY = baseY - bottomOffset - imgH * 0.5;
 
-      ctx.save();
-      ctx.translate(cx, baseY);
-
-      // 身後氣場（階段越高越強）
+      // 身後氣場（階段越高越強，畫在背景畫布）
       if (state.phaseIndex >= 2 || state.bossScream || isHit) {
-        const aura = ctx.createRadialGradient(0, frameCenterY, s * 0.12, 0, frameCenterY, s * 1.2);
+        ctx.save();
+        const aura = ctx.createRadialGradient(cx, frameCenterY, s * 0.12, cx, frameCenterY, s * 1.2);
         aura.addColorStop(0, (state.bossScream || isHit) ? 'rgba(255, 80, 60, 0.45)' : 'rgba(230, 164, 82, 0.26)');
         aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = aura;
         ctx.beginPath();
-        ctx.arc(0, frameCenterY, s * 1.2, 0, Math.PI * 2);
+        ctx.arc(cx, frameCenterY, s * 1.2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
 
-      // 依中心點做 GIF 感晃動與受擊擠壓
-      ctx.translate(0, frameCenterY);
-      ctx.rotate(tilt);
-      ctx.scale(squashX, squashY);
-
-      // 選擇待機圖或受擊圖（若其中一張尚未載入則自動退回另一張）
-      const primary = isHit ? this.bossHitImg : this.bossIdleImg;
-      const fallback = isHit ? this.bossIdleImg : this.bossHitImg;
-      const img = (primary && primary.complete && primary.naturalWidth > 0)
-        ? primary
-        : (fallback && fallback.complete && fallback.naturalWidth > 0 ? fallback : null);
-
-      const x0 = -imgW * 0.5;
-      const y0 = -imgH * 0.5;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(x0, y0, imgW, imgH, radius);
-      ctx.clip();
-
-      // 深色底
-      ctx.fillStyle = '#120d0a';
-      ctx.fillRect(x0, y0, imgW, imgH);
-
-      if (img) {
-        // Cover 裁切填滿，避免變形
-        const srcW = img.naturalWidth;
-        const srcH = img.naturalHeight;
-        const targetRatio = imgW / imgH;
-        const srcRatio = srcW / srcH;
-        let sx = 0;
-        let sy = 0;
-        let sw = srcW;
-        let sh = srcH;
-        if (srcRatio > targetRatio) {
-          sw = srcH * targetRatio;
-          sx = (srcW - sw) * 0.5;
-        } else {
-          sh = srcW / targetRatio;
-          sy = (srcH - sh) * 0.25;
-        }
-        ctx.drawImage(img, sx, sy, sw, sh, x0, y0, imgW, imgH);
+      // 同步定位原生動態 GIF DOM 卡片
+      if (this.bossLayer) {
+        this.bossLayer.style.visibility = state.screen === 'result' ? 'hidden' : 'visible';
       }
-
-      // 受擊瞬間閃光
-      if (flash) {
-        ctx.fillStyle = 'rgba(255, 240, 210, 0.25)';
-        ctx.fillRect(x0, y0, imgW, imgH);
+      if (this.bossCard) {
+        const dangerRim = isHit || state.bossAttackPose > 0;
+        this.bossCard.style.left = `${cx.toFixed(1)}px`;
+        this.bossCard.style.top = `${frameCenterY.toFixed(1)}px`;
+        this.bossCard.style.width = `${imgW.toFixed(1)}px`;
+        this.bossCard.style.height = `${imgH.toFixed(1)}px`;
+        this.bossCard.style.borderRadius = `${radius.toFixed(1)}px`;
+        this.bossCard.style.transform = `translate(-50%, -50%) rotate(${tilt.toFixed(4)}rad) scale(${squashX.toFixed(4)}, ${squashY.toFixed(4)})`;
+        this.bossCard.classList.toggle('is-hit', isHit);
+        this.bossCard.classList.toggle('is-danger', dangerRim);
+        this.bossCard.classList.toggle('is-flash', flash);
       }
-      ctx.restore();
-
-      // 外框邊線（受擊／攻擊時轉紅）
-      const dangerRim = isHit || state.bossAttackPose > 0;
-      ctx.strokeStyle = dangerRim ? '#ff4d4d' : '#e6a452';
-      ctx.lineWidth = Math.max(2, s * 0.025);
-      ctx.shadowColor = dangerRim ? 'rgba(255, 77, 77, 0.7)' : 'rgba(230, 164, 82, 0.45)';
-      ctx.shadowBlur = dangerRim ? 16 : 10;
-      ctx.beginPath();
-      ctx.roundRect(x0, y0, imgW, imgH, radius);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-
-      ctx.restore(); // 結束 Boss
 
       // 計算螢幕空間碰撞框與弱點座標
       const bodyBox = {
@@ -449,32 +411,32 @@
 
       const activeSpot = weakMap[state.activeWeak] || weakMap.horn;
 
-      // 繪製發光弱點鎖定圈
+      // 繪製發光弱點鎖定圈（前景畫布，確保在 GIF 上層）
       if (state.playing) {
         const pulse = 1 + Math.sin(t * 10) * 0.14;
-        ctx.save();
-        ctx.strokeStyle = '#ffe066';
-        ctx.lineWidth = 2.5;
-        ctx.shadowColor = '#ffb703';
-        ctx.shadowBlur = 12;
-        ctx.beginPath();
-        ctx.arc(activeSpot.x, activeSpot.y, activeSpot.r * 0.78 * pulse, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.arc(activeSpot.x, activeSpot.y, activeSpot.r * 1.08, t * 2, t * 2 + Math.PI * 2);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ffe066';
-        ctx.font = `700 12px "Noto Sans TC", sans-serif`;
-        ctx.textAlign = state.activeWeak === 'horn' ? 'left' : 'center';
+        fxCtx.save();
+        fxCtx.strokeStyle = '#ffe066';
+        fxCtx.lineWidth = 2.5;
+        fxCtx.shadowColor = '#ffb703';
+        fxCtx.shadowBlur = 12;
+        fxCtx.beginPath();
+        fxCtx.arc(activeSpot.x, activeSpot.y, activeSpot.r * 0.78 * pulse, 0, Math.PI * 2);
+        fxCtx.stroke();
+        fxCtx.setLineDash([5, 4]);
+        fxCtx.beginPath();
+        fxCtx.arc(activeSpot.x, activeSpot.y, activeSpot.r * 1.08, t * 2, t * 2 + Math.PI * 2);
+        fxCtx.stroke();
+        fxCtx.shadowBlur = 0;
+        fxCtx.fillStyle = '#ffe066';
+        fxCtx.font = `700 12px "Noto Sans TC", sans-serif`;
+        fxCtx.textAlign = state.activeWeak === 'horn' ? 'left' : 'center';
         const lx = state.activeWeak === 'horn' ? activeSpot.x + activeSpot.r * 1.18 : activeSpot.x;
         const ly = state.activeWeak === 'horn' ? activeSpot.y + 4 : activeSpot.y - activeSpot.r * 1.05 - 6;
-        ctx.fillText(activeSpot.label, lx, ly);
-        ctx.restore();
+        fxCtx.fillText(activeSpot.label, lx, ly);
+        fxCtx.restore();
       }
 
-      return { bodyBox, activeSpot, center: { x: cx, y: baseY - imgH * 0.5 - bottomOffset } };
+      return { bodyBox, activeSpot, center: { x: cx, y: frameCenterY } };
     }
 
     drawMiniTargets(ctx, cam, t, state) {
