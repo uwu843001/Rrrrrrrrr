@@ -691,7 +691,7 @@
         state.combo++;
         state.comboTimer = 2.8;
         state.maxCombo = Math.max(state.maxCombo, state.combo);
-        state.bossHitTimer = hitWeak ? 0.34 : 0.22;
+        state.bossHitTimer = hitWeak ? 0.55 : 0.42;
         state.bossScream = 0.65;
         state.viewers += hitWeak ? 1800 + state.combo * 180 : 620 + state.combo * 90;
         state.peakViewers = Math.max(state.peakViewers, state.viewers);

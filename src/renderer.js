@@ -12,6 +12,10 @@
       this.width = 1280;
       this.height = 720;
       this.dpr = 1;
+      this.bossIdleImg = new Image();
+      this.bossIdleImg.src = 'assets/boss-idle.jpg';
+      this.bossHitImg = new Image();
+      this.bossHitImg.src = 'assets/boss-hit.png';
       this.resize();
       window.addEventListener('resize', () => this.resize());
     }
@@ -321,291 +325,126 @@
 
     drawBoss(ctx, cam, zDist, t, state) {
       const bx = state.bossX || 0;
-      const bob = Math.sin(t * 4.5) * 0.035;
       const hitTimer = state.bossHitTimer || 0;
-      const recoil = hitTimer > 0 ? Math.sin(hitTimer * 50) * 0.09 : 0;
-      const flash = hitTimer > 0.14;
-      const screamOpen = hitTimer > 0 ? Math.min(1, hitTimer * 4.2) : (state.bossScream ? 0.85 : 0);
+      const isHit = hitTimer > 0;
+      const bob = isHit ? Math.abs(Math.sin(hitTimer * 40)) * 0.04 : Math.sin(t * 5.2) * 0.038;
+      const recoil = isHit ? Math.sin(hitTimer * 48) * 0.11 : 0;
+      const flash = hitTimer > 0.34;
 
       const foot = this.project(bx, -0.95, zDist, cam);
       const s = foot.scale; // 1 world unit in px at boss depth
 
+      const imgW = s * 1.38;
+      const imgH = s * 1.48;
+      const bottomOffset = s * 0.14;
+      const radius = Math.max(8, s * 0.08);
+
       // 腳下陰影
       ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
       ctx.beginPath();
-      ctx.ellipse(foot.x, foot.y, s * 0.62, s * 0.13, 0, 0, Math.PI * 2);
+      ctx.ellipse(foot.x, foot.y, s * 0.68, s * 0.14, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      const squashX = 1 + (hitTimer > 0 ? Math.sin(hitTimer * 42) * 0.09 : 0);
-      const squashY = 1 - (hitTimer > 0 ? Math.sin(hitTimer * 42) * 0.07 : 0);
+      const squashX = 1 + (isHit ? Math.sin(hitTimer * 45) * 0.09 : Math.sin(t * 5.2) * 0.025);
+      const squashY = 1 - (isHit ? Math.sin(hitTimer * 45) * 0.08 : Math.sin(t * 5.2) * 0.025);
+      const tilt = isHit ? Math.sin(hitTimer * 45) * 0.16 : Math.sin(t * 5.2) * 0.045;
       const cx = foot.x + recoil * s * 0.7;
-      const baseY = foot.y - bob * s * 0.5;
+      const baseY = foot.y - bob * s * 0.6;
+      const frameCenterY = -bottomOffset - imgH * 0.5;
 
       ctx.save();
       ctx.translate(cx, baseY);
-      ctx.scale(squashX, squashY);
 
       // 身後氣場（階段越高越強）
-      if (state.phaseIndex >= 2 || state.bossScream) {
-        const aura = ctx.createRadialGradient(0, -s * 0.95, s * 0.1, 0, -s * 0.95, s * 1.15);
-        aura.addColorStop(0, state.bossScream ? 'rgba(255, 80, 60, 0.45)' : 'rgba(230, 164, 82, 0.24)');
+      if (state.phaseIndex >= 2 || state.bossScream || isHit) {
+        const aura = ctx.createRadialGradient(0, frameCenterY, s * 0.12, 0, frameCenterY, s * 1.2);
+        aura.addColorStop(0, (state.bossScream || isHit) ? 'rgba(255, 80, 60, 0.45)' : 'rgba(230, 164, 82, 0.26)');
         aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = aura;
         ctx.beginPath();
-        ctx.arc(0, -s * 0.95, s * 1.15, 0, Math.PI * 2);
+        ctx.arc(0, frameCenterY, s * 1.2, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // --- 雙腿 ---
-      const legFill = flash ? '#fff6e6' : '#262220';
-      const kneeGlow = state.activeWeak === 'knee';
-      this.drawRoundRect(ctx, -s * 0.34, -s * 0.68, s * 0.26, s * 0.62, s * 0.08, legFill, '#110d0b', 2);
-      this.drawRoundRect(ctx, s * 0.08, -s * 0.68, s * 0.26, s * 0.62, s * 0.08, legFill, '#110d0b', 2);
+      // 依中心點做 GIF 感晃動與受擊擠壓
+      ctx.translate(0, frameCenterY);
+      ctx.rotate(tilt);
+      ctx.scale(squashX, squashY);
 
-      // 護膝
-      ctx.fillStyle = kneeGlow ? '#ffe066' : '#d6523a';
-      ctx.fillRect(-s * 0.33, -s * 0.42, s * 0.24, s * 0.11);
-      ctx.fillRect(s * 0.09, -s * 0.42, s * 0.24, s * 0.11);
+      // 選擇待機圖或受擊圖（若其中一張尚未載入則自動退回另一張）
+      const primary = isHit ? this.bossHitImg : this.bossIdleImg;
+      const fallback = isHit ? this.bossIdleImg : this.bossHitImg;
+      const img = (primary && primary.complete && primary.naturalWidth > 0)
+        ? primary
+        : (fallback && fallback.complete && fallback.naturalWidth > 0 ? fallback : null);
 
-      // 球鞋
-      ctx.fillStyle = '#e8e0d5';
+      const x0 = -imgW * 0.5;
+      const y0 = -imgH * 0.5;
+
+      ctx.save();
       ctx.beginPath();
-      ctx.ellipse(-s * 0.22, -s * 0.04, s * 0.17, s * 0.065, 0, 0, Math.PI * 2);
-      ctx.ellipse(s * 0.22, -s * 0.04, s * 0.17, s * 0.065, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.roundRect(x0, y0, imgW, imgH, radius);
+      ctx.clip();
 
-      // --- 寬厚肌肉軀幹（黑色「惡名」背心）---
-      const torsoGrad = ctx.createLinearGradient(-s * 0.5, -s * 1.35, s * 0.5, -s * 0.65);
+      // 深色底
+      ctx.fillStyle = '#120d0a';
+      ctx.fillRect(x0, y0, imgW, imgH);
+
+      if (img) {
+        // Cover 裁切填滿，避免變形
+        const srcW = img.naturalWidth;
+        const srcH = img.naturalHeight;
+        const targetRatio = imgW / imgH;
+        const srcRatio = srcW / srcH;
+        let sx = 0;
+        let sy = 0;
+        let sw = srcW;
+        let sh = srcH;
+        if (srcRatio > targetRatio) {
+          sw = srcH * targetRatio;
+          sx = (srcW - sw) * 0.5;
+        } else {
+          sh = srcW / targetRatio;
+          sy = (srcH - sh) * 0.25;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, x0, y0, imgW, imgH);
+      }
+
+      // 受擊瞬間閃光
       if (flash) {
-        torsoGrad.addColorStop(0, '#ffffff');
-        torsoGrad.addColorStop(1, '#ffe4b8');
-      } else {
-        torsoGrad.addColorStop(0, '#2a2624');
-        torsoGrad.addColorStop(0.55, '#191513');
-        torsoGrad.addColorStop(1, '#0e0b0a');
+        ctx.fillStyle = 'rgba(255, 240, 210, 0.25)';
+        ctx.fillRect(x0, y0, imgW, imgH);
       }
-      ctx.fillStyle = torsoGrad;
-      ctx.strokeStyle = '#5c4b3c';
-      ctx.lineWidth = 2;
+      ctx.restore();
+
+      // 外框邊線（受擊／攻擊時轉紅）
+      const dangerRim = isHit || state.bossAttackPose > 0;
+      ctx.strokeStyle = dangerRim ? '#ff4d4d' : '#e6a452';
+      ctx.lineWidth = Math.max(2, s * 0.025);
+      ctx.shadowColor = dangerRim ? 'rgba(255, 77, 77, 0.7)' : 'rgba(230, 164, 82, 0.45)';
+      ctx.shadowBlur = dangerRim ? 16 : 10;
       ctx.beginPath();
-      ctx.moveTo(-s * 0.54, -s * 1.28);
-      ctx.quadraticCurveTo(0, -s * 1.4, s * 0.54, -s * 1.28);
-      ctx.lineTo(s * 0.38, -s * 0.65);
-      ctx.lineTo(-s * 0.38, -s * 0.65);
-      ctx.closePath();
-      ctx.fill();
+      ctx.roundRect(x0, y0, imgW, imgH, radius);
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
-      // 背心白字「惡名」
-      ctx.fillStyle = flash ? '#140e0a' : '#f4efe6';
-      ctx.font = `900 ${Math.max(11, Math.round(s * 0.18))}px "Noto Serif TC", serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('惡 名', 0, -s * 1.0);
-
-      ctx.font = `700 ${Math.max(7, Math.round(s * 0.068))}px sans-serif`;
-      ctx.fillStyle = '#e6a452';
-      ctx.fillText('NOTORIOUS', 0, -s * 0.82);
-
-      // 粗金項鍊
-      ctx.strokeStyle = '#f2c14e';
-      ctx.lineWidth = Math.max(2, s * 0.028);
-      ctx.beginPath();
-      ctx.arc(0, -s * 1.28, s * 0.21, 0.2, Math.PI - 0.2);
-      ctx.stroke();
-
-      // --- 粗壯雙臂（揮動啞鈴 + 擴音大聲公）---
-      const armSwing = state.bossAttackPose ? -0.58 : Math.sin(t * 4.5) * 0.12;
-      const furColor = flash ? '#fff6e6' : '#a86f43';
-      const furDark = flash ? '#ffe2b8' : '#7a4b29';
-
-      // 左臂（畫面右側：啞鈴）
-      ctx.save();
-      ctx.translate(s * 0.48, -s * 1.2);
-      ctx.rotate(0.28 + armSwing);
-      this.drawRoundRect(ctx, -s * 0.11, -s * 0.02, s * 0.26, s * 0.52, s * 0.11, furColor, '#3a2212', 2);
-      // 護臂弱點
-      ctx.fillStyle = state.activeWeak === 'arm' ? '#ffe066' : '#e03c3c';
-      ctx.fillRect(-s * 0.12, s * 0.24, s * 0.28, s * 0.11);
-      // 啞鈴
-      ctx.save();
-      ctx.translate(s * 0.04, s * 0.48);
-      ctx.fillStyle = '#555b62';
-      ctx.fillRect(-s * 0.24, -s * 0.04, s * 0.48, s * 0.08);
-      ctx.fillStyle = '#24272b';
-      ctx.fillRect(-s * 0.28, -s * 0.15, s * 0.11, s * 0.3);
-      ctx.fillRect(s * 0.17, -s * 0.15, s * 0.11, s * 0.3);
-      ctx.restore();
-      ctx.restore();
-
-      // 右臂（畫面左側：紅白大聲公麥克風）
-      ctx.save();
-      ctx.translate(-s * 0.48, -s * 1.2);
-      ctx.rotate(-0.34 - armSwing * 0.9);
-      this.drawRoundRect(ctx, -s * 0.15, -s * 0.02, s * 0.26, s * 0.52, s * 0.11, furColor, '#3a2212', 2);
-      // 護臂
-      ctx.fillStyle = state.activeWeak === 'arm' ? '#ffe066' : '#e03c3c';
-      ctx.fillRect(-s * 0.16, s * 0.24, s * 0.28, s * 0.11);
-      // 大聲公
-      ctx.save();
-      ctx.translate(-s * 0.08, s * 0.46);
-      ctx.rotate(-0.3);
-      ctx.fillStyle = state.activeWeak === 'mic' ? '#ffe066' : '#e83e3e';
-      ctx.beginPath();
-      ctx.moveTo(0, -s * 0.07);
-      ctx.lineTo(-s * 0.28, -s * 0.19);
-      ctx.lineTo(-s * 0.28, s * 0.19);
-      ctx.lineTo(0, s * 0.07);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#f4efe6';
-      ctx.fillRect(-s * 0.3, -s * 0.21, s * 0.05, s * 0.42);
-      ctx.restore();
-      ctx.restore();
-
-      // --- 山羌館長頭部 ---
-      const headTilt = hitTimer > 0 ? Math.sin(hitTimer * 44) * 0.26 : Math.sin(t * 2.2) * 0.04;
-      ctx.save();
-      ctx.translate(0, -s * 1.54);
-      ctx.rotate(headTilt);
-
-      // 雙耳（受擊會抖）
-      const earFlap = hitTimer > 0 ? 0.35 : Math.sin(t * 5) * 0.08;
-      for (const side of [-1, 1]) {
-        ctx.save();
-        ctx.translate(side * s * 0.26, -s * 0.18);
-        ctx.rotate(side * (0.45 + earFlap));
-        ctx.fillStyle = furColor;
-        ctx.beginPath();
-        ctx.ellipse(0, -s * 0.1, s * 0.09, s * 0.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#e7b99a';
-        ctx.beginPath();
-        ctx.ellipse(0, -s * 0.09, s * 0.045, s * 0.13, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // 山羌短角（弱點標記！）
-      const hornColor = state.activeWeak === 'horn' ? '#ffe066' : '#e8d8b8';
-      for (const side of [-1, 1]) {
-        ctx.save();
-        ctx.strokeStyle = hornColor;
-        ctx.lineWidth = Math.max(4, s * 0.055);
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(side * s * 0.12, -s * 0.22);
-        ctx.quadraticCurveTo(side * s * 0.18, -s * 0.44, side * s * 0.08, -s * 0.54);
-        ctx.stroke();
-        // 小分岔
-        ctx.beginPath();
-        ctx.moveTo(side * s * 0.15, -s * 0.37);
-        ctx.lineTo(side * s * 0.25, -s * 0.45);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 臉輪廓（山羌暖棕色）
-      ctx.fillStyle = furColor;
-      ctx.strokeStyle = '#402512';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, s * 0.31, s * 0.29, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // 額頭深色 V 紋（山羌特徵！）
-      ctx.strokeStyle = furDark;
-      ctx.lineWidth = Math.max(2, s * 0.03);
-      ctx.beginPath();
-      ctx.moveTo(-s * 0.14, -s * 0.2);
-      ctx.lineTo(0, -s * 0.05);
-      ctx.lineTo(s * 0.14, -s * 0.2);
-      ctx.stroke();
-
-      // 運動頭帶
-      ctx.fillStyle = '#e03c3c';
-      ctx.fillRect(-s * 0.29, -s * 0.18, s * 0.58, s * 0.065);
-
-      // 奶油色口鼻部
-      ctx.fillStyle = '#e8c7a3';
-      ctx.beginPath();
-      ctx.ellipse(0, s * 0.13, s * 0.17, s * 0.12, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 黑鼻子
-      ctx.fillStyle = '#1b1410';
-      ctx.beginPath();
-      ctx.ellipse(0, s * 0.06, s * 0.055, s * 0.036, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 惡搞反光墨鏡（受擊歪一邊 + 露出驚恐眼）
-      ctx.save();
-      ctx.translate(0, -s * 0.04);
-      ctx.rotate(hitTimer > 0 ? 0.18 : 0);
-      ctx.fillStyle = '#111318';
-      ctx.strokeStyle = '#f2c14e';
-      ctx.lineWidth = Math.max(1.5, s * 0.018);
-      this.drawRoundRect(ctx, -s * 0.24, -s * 0.065, s * 0.21, s * 0.125, s * 0.03, '#111318', '#f2c14e', 1.6);
-      this.drawRoundRect(ctx, s * 0.03, -s * 0.065, s * 0.21, s * 0.125, s * 0.03, '#111318', '#f2c14e', 1.6);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.fillRect(-s * 0.21, -s * 0.04, s * 0.08, s * 0.03);
-      ctx.fillRect(s * 0.06, -s * 0.04, s * 0.08, s * 0.03);
-      // 墨鏡紅光殺氣
-      if (state.bossAttackPose) {
-        ctx.fillStyle = '#ff4444';
-        ctx.beginPath();
-        ctx.arc(-s * 0.135, 0, s * 0.03, 0, Math.PI * 2);
-        ctx.arc(s * 0.135, 0, s * 0.03, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 驚恐張大的「RRRR!」嘴巴
-      if (screamOpen > 0.05) {
-        const mh = s * (0.08 + screamOpen * 0.11);
-        const mw = s * (0.1 + screamOpen * 0.05);
-        ctx.fillStyle = '#3d0909';
-        ctx.strokeStyle = '#180808';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(0, s * 0.16, mw, mh, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        // 舌頭
-        ctx.fillStyle = '#e86a6a';
-        ctx.beginPath();
-        ctx.ellipse(0, s * 0.16 + mh * 0.38, mw * 0.65, mh * 0.38, 0, 0, Math.PI);
-        ctx.fill();
-        // 小白牙
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(-mw * 0.45, s * 0.16 - mh * 0.72, mw * 0.9, mh * 0.26);
-      } else {
-        ctx.strokeStyle = '#3a2212';
-        ctx.lineWidth = Math.max(2, s * 0.02);
-        ctx.beginPath();
-        ctx.arc(0, s * 0.15, s * 0.07, 0.2, Math.PI - 0.2);
-        ctx.stroke();
-      }
-
-      ctx.restore(); // 結束頭部
       ctx.restore(); // 結束 Boss
 
       // 計算螢幕空間碰撞框與弱點座標
       const bodyBox = {
-        x: cx - s * 0.56,
-        y: baseY - s * 1.88,
-        w: s * 1.12,
-        h: s * 1.82,
+        x: cx - imgW * 0.5,
+        y: baseY - imgH - bottomOffset,
+        w: imgW,
+        h: imgH,
       };
 
       const weakMap = {
-        horn: { x: cx, y: baseY - s * 1.98, r: Math.max(26, s * 0.28), label: '山羌角 ×3' },
-        arm:  { x: cx + s * 0.54, y: baseY - s * 1.0, r: Math.max(26, s * 0.26), label: '護臂 ×2' },
-        knee: { x: cx + s * 0.2, y: baseY - s * 0.36, r: Math.max(26, s * 0.26), label: '護膝 ×2' },
-        mic:  { x: cx - s * 0.62, y: baseY - s * 0.85, r: Math.max(28, s * 0.28), label: '麥克風 清場!' },
+        horn: { x: cx, y: baseY - imgH - s * 0.02, r: Math.max(26, s * 0.26), label: '頭頂 ×3' },
+        arm:  { x: cx + imgW * 0.36, y: baseY - imgH * 0.48 - bottomOffset, r: Math.max(26, s * 0.25), label: '右臂 ×2' },
+        knee: { x: cx - imgW * 0.34, y: baseY - imgH * 0.42 - bottomOffset, r: Math.max(26, s * 0.25), label: '左臂 ×2' },
+        mic:  { x: cx, y: baseY - imgH * 0.38 - bottomOffset, r: Math.max(28, s * 0.26), label: '胸口 清場!' },
       };
 
       const activeSpot = weakMap[state.activeWeak] || weakMap.horn;
@@ -635,7 +474,7 @@
         ctx.restore();
       }
 
-      return { bodyBox, activeSpot, center: { x: cx, y: baseY - s * 1.05 } };
+      return { bodyBox, activeSpot, center: { x: cx, y: baseY - imgH * 0.5 - bottomOffset } };
     }
 
     drawMiniTargets(ctx, cam, t, state) {
